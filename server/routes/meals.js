@@ -6,6 +6,7 @@ const { getTodayISO, getYesterdayISO } = require('../utils/calculations');
 
 const router = express.Router();
 router.use(requireAuth);
+router.use(requireRole('admin'));
 
 // Daily entry grid for one date (default D-1): plan, LY and actual per kitchen
 router.get('/', (req, res) => {

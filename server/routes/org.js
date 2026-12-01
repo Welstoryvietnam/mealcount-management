@@ -5,6 +5,7 @@ const { requireAuth, requireRole } = require('../auth');
 
 const router = express.Router();
 router.use(requireAuth);
+router.use(requireRole('admin'));
 
 function parseCSV(text) {
   const rows = [];

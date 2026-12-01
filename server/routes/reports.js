@@ -1,12 +1,13 @@
 const express = require('express');
 const ExcelJS = require('exceljs');
 const { db } = require('../db');
-const { requireAuth, getScopedLocations } = require('../auth');
+const { requireAuth, requireRole, getScopedLocations } = require('../auth');
 const { computePeriod, monthBounds } = require('../services/metrics');
 const { formatVND, getYesterdayISO, shiftDateISO } = require('../utils/calculations');
 
 const router = express.Router();
 router.use(requireAuth);
+router.use(requireRole('admin'));
 
 function buildReportData(user, date, block) {
   const locations = getScopedLocations(user, block);

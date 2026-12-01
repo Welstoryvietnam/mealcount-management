@@ -412,15 +412,22 @@ function monthRangeClipped(asOfDate, k) {
   return { ym, start: first, end: clippedEnd, monthNum: Number(ym.slice(5, 7)), year: Number(ym.slice(0, 4)) };
 }
 
+function isWeekdayISO(iso) {
+  const dow = new Date(`${iso}T00:00:00`).getDay();
+  return dow >= 1 && dow <= 5;
+}
+
 /**
- * Dashboard 1: Alert & Trend Overview (Matches user's HTML template with real synced Google Sheet data)
- * GET /api/dashboard/alert-overview?mode=d|w|m&sel=0&scope=all&thr=3
+ * Dashboard 1: Alert & Trend Overview
+ * GET /api/dashboard/alert-overview?mode=d|w|m&sel=0&scope=all&thr=3&metric=total|weekday_avg
  */
 router.get('/alert-overview', (req, res) => {
   const mode = ['d', 'w', 'm'].includes(req.query.mode) ? req.query.mode : 'd';
   const sel = Math.max(0, parseInt(req.query.sel, 10) || 0);
   const scope = req.query.scope || 'all';
   const thr = Math.max(1, Math.min(50, Number(req.query.thr) || 3));
+  const metric = req.query.metric === 'weekday_avg' ? 'weekday_avg' : 'total';
+  const useWeekdayAvg = metric === 'weekday_avg';
 
   const asOfDate = getDefaultReportDate();
 
@@ -455,7 +462,7 @@ router.get('/alert-overview', (req, res) => {
 
   const safeSel = Math.min(sel, Math.max(0, periodOptions.length - 1));
 
-  // Determine curRange, prevRange, and trend buckets
+  // Determine curRange, prevRange, and trend buckets (each bucket includes prevStart/prevEnd for Actual vs Prev comparison)
   let curRange;
   let prevRange;
   const buckets = [];
@@ -464,9 +471,25 @@ router.get('/alert-overview', (req, res) => {
     const e = shiftDateISO(asOfDate, -safeSel);
     curRange = [e, e];
     prevRange = [shiftDateISO(e, -7), shiftDateISO(e, -7)];
-    for (let k = 13; k >= 0; k--) {
-      const d = shiftDateISO(e, -k);
-      buckets.push({ start: d, end: d, label: fmtDM(d) });
+    if (useWeekdayAvg) {
+      // Last 14 weekdays (Mon–Fri) ending at or before e
+      const wdList = [];
+      let cursor = e;
+      for (let guard = 0; guard < 35 && wdList.length < 14; guard++) {
+        if (isWeekdayISO(cursor)) wdList.push(cursor);
+        cursor = shiftDateISO(cursor, -1);
+      }
+      wdList.reverse();
+      for (const d of wdList) {
+        const pd = shiftDateISO(d, -7);
+        buckets.push({ start: d, end: d, prevStart: pd, prevEnd: pd, label: fmtDM(d) });
+      }
+    } else {
+      for (let k = 13; k >= 0; k--) {
+        const d = shiftDateISO(e, -k);
+        const pd = shiftDateISO(d, -7);
+        buckets.push({ start: d, end: d, prevStart: pd, prevEnd: pd, label: fmtDM(d) });
+      }
     }
   } else if (mode === 'w') {
     const e = shiftDateISO(asOfDate, -7 * safeSel);
@@ -474,24 +497,43 @@ router.get('/alert-overview', (req, res) => {
     prevRange = [shiftDateISO(e, -13), shiftDateISO(e, -7)];
     for (let k = 7; k >= 0; k--) {
       const we = shiftDateISO(e, -7 * k);
-      buckets.push({ start: shiftDateISO(we, -6), end: we, label: `-${fmtDM(we)}` });
+      buckets.push({
+        start: shiftDateISO(we, -6),
+        end: we,
+        prevStart: shiftDateISO(we, -13),
+        prevEnd: shiftDateISO(we, -7),
+        label: `-${fmtDM(we)}`,
+      });
     }
   } else {
     const curM = monthRangeClipped(asOfDate, safeSel);
     const prevM = monthRangeClipped(asOfDate, safeSel + 1);
     const len = Math.max(1, daysBetweenISO(curM.start, curM.end) + 1);
-    const prevEndTarget = shiftDateISO(prevM.start, len - 1);
+    const prevEndClipped = shiftDateISO(prevM.start, len - 1);
     curRange = [curM.start, curM.end];
-    prevRange = [prevM.start, prevEndTarget > prevM.end ? prevM.end : prevEndTarget];
+    prevRange = useWeekdayAvg
+      ? [prevM.start, prevM.end]
+      : [prevM.start, prevEndClipped > prevM.end ? prevM.end : prevEndClipped];
+
     for (let k = safeSel + 5; k >= safeSel; k--) {
       const mr = monthRangeClipped(asOfDate, k);
-      buckets.push({ start: mr.start, end: mr.end, label: `T${mr.monthNum}` });
+      const pmr = monthRangeClipped(asOfDate, k + 1);
+      const bLen = Math.max(1, daysBetweenISO(mr.start, mr.end) + 1);
+      const bPrevClipped = shiftDateISO(pmr.start, bLen - 1);
+      const bPrevEnd = useWeekdayAvg ? pmr.end : bPrevClipped > pmr.end ? pmr.end : bPrevClipped;
+      buckets.push({
+        start: mr.start,
+        end: mr.end,
+        prevStart: pmr.start,
+        prevEnd: bPrevEnd,
+        label: `T${mr.monthNum}`,
+      });
     }
   }
 
   // Determine overall min/max date to fetch in one query
-  const allStarts = [curRange[0], prevRange[0], ...buckets.map((b) => b.start)];
-  const allEnds = [curRange[1], prevRange[1], ...buckets.map((b) => b.end)];
+  const allStarts = [curRange[0], prevRange[0], ...buckets.map((b) => b.start), ...buckets.map((b) => b.prevStart)];
+  const allEnds = [curRange[1], prevRange[1], ...buckets.map((b) => b.end), ...buckets.map((b) => b.prevEnd)];
   const minDate = allStarts.reduce((a, b) => (a < b ? a : b));
   const maxDate = allEnds.reduce((a, b) => (a > b ? a : b));
 
@@ -531,16 +573,24 @@ router.get('/alert-overview', (req, res) => {
   const actualMap = new Map(actualRows.map((r) => [`${r.code_number}|${r.date}`, r]));
   const planMap = new Map(planRows.map((r) => [`${r.code_number}|${r.date}`, r]));
 
-  function sumRangeForLocs(locs, range) {
-    const dates = dateList(range[0], range[1], 400);
+  function calcMetricForLocs(locs, range, weekdayAvgMode = false) {
+    let dates = dateList(range[0], range[1], 400);
+    if (weekdayAvgMode) {
+      dates = dates.filter(isWeekdayISO);
+    }
     let a = 0;
     let p = 0;
     let y = 0;
     let ra = 0;
     let rp = 0;
     let ry = 0;
-    for (const loc of locs) {
-      for (const d of dates) {
+    let activeDays = 0;
+    let activeLyDays = 0;
+
+    for (const d of dates) {
+      let dayA = 0;
+      let dayLy = 0;
+      for (const loc of locs) {
         const key = `${loc.code_number}|${d}`;
         const ar = actualMap.get(key);
         const pr = planMap.get(key);
@@ -554,6 +604,8 @@ router.get('/alert-overview', (req, res) => {
         const am = ar ? ar.actual_meals || 0 : 0;
         const aRev = ar && ar.actual_revenue != null ? ar.actual_revenue : 0;
 
+        dayA += am;
+        dayLy += ym;
         a += am;
         p += pm;
         y += ym;
@@ -561,64 +613,77 @@ router.get('/alert-overview', (req, res) => {
         rp += prevRev;
         ry += yRev;
       }
+      if (dayA > 0) activeDays++;
+      if (dayLy > 0) activeLyDays++;
     }
-    return { a, p, y, ra, rp, ry };
+
+    if (weekdayAvgMode) {
+      return {
+        a: activeDays > 0 ? a / activeDays : 0,
+        p: activeDays > 0 ? p / activeDays : 0,
+        y: activeLyDays > 0 ? y / activeLyDays : 0,
+        ra: activeDays > 0 ? ra / activeDays : 0,
+        rp: activeDays > 0 ? rp / activeDays : 0,
+        ry: activeLyDays > 0 ? ry / activeLyDays : 0,
+        activeDays,
+      };
+    }
+    return { a, p, y, ra, rp, ry, activeDays };
   }
 
-  // Compute current, prev, and bucket aggregates for scopedOpen
-  const curAgg = sumRangeForLocs(scopedOpen, curRange);
-  const prevAgg = sumRangeForLocs(scopedOpen, prevRange);
+  // Top KPI totals (always total for KPI strip, plus weekday-aware for 4 panels)
+  const curAgg = calcMetricForLocs(scopedOpen, curRange, false);
+  const prevAgg = calcMetricForLocs(scopedOpen, prevRange, false);
 
-  // Per-location dropping / alert evaluation across ALL openAll (for instant drill-down)
-  const scopedCodeSet = new Set(scopedOpen.map((l) => l.code_number));
-  const allDroppingLocations = [];
+  // Per-location evaluation STRICTLY within scopedOpen using selected metric (total or weekday_avg)
+  const scopedLocations = [];
   const mealAlerts = [];
   let revAlertCount = 0;
 
-  for (const loc of openAll) {
-    const c = sumRangeForLocs([loc], curRange);
-    const pr = sumRangeForLocs([loc], prevRange);
-    const inCurScope = scopedCodeSet.has(loc.code_number);
+  for (const loc of scopedOpen) {
+    const c = calcMetricForLocs([loc], curRange, useWeekdayAvg);
+    const pr = calcMetricForLocs([loc], prevRange, useWeekdayAvg);
+    const hasCompare = c.a > 0 && pr.a > 0;
+    const deltaPct = hasCompare ? ((c.a / pr.a) - 1) * 100 : null;
+    const attPct = c.p > 0 ? (c.a / c.p) * 100 : 0;
+    const isAlert = hasCompare && deltaPct <= -thr;
+    const isSevere = hasCompare && deltaPct <= -10;
 
-    if (c.a > 0 && pr.a > 0) {
-      const deltaPct = ((c.a / pr.a) - 1) * 100;
-      if (deltaPct < 0) {
-        const attPct = c.p > 0 ? (c.a / c.p) * 100 : 0;
-        const item = {
-          code_number: loc.code_number,
-          location_name: loc.location_name,
-          operating_block: loc.operating_block,
-          group_ab: loc.group_ab || '',
-          industry: (loc.industry || '').trim() || 'Khác',
-          am_name: loc.am_name || '',
-          curActual: Math.round(c.a),
-          prevActual: Math.round(pr.a),
-          diffMeals: Math.round(c.a - pr.a),
-          deltaPct: Number(deltaPct.toFixed(1)),
-          attPct: Number(attPct.toFixed(1)),
-          isAlert: deltaPct <= -thr,
-        };
-        allDroppingLocations.push(item);
-        if (inCurScope && item.isAlert) {
-          mealAlerts.push(item);
-        }
-      }
-    }
-    if (inCurScope && c.ra > 0 && pr.ra > 0) {
+    const item = {
+      code_number: loc.code_number,
+      location_name: loc.location_name,
+      operating_block: loc.operating_block,
+      group_ab: loc.group_ab || '',
+      industry: (loc.industry || '').trim() || 'Khác',
+      am_name: loc.am_name || '',
+      curActual: Math.round(c.a),
+      prevActual: Math.round(pr.a),
+      diffMeals: Math.round(c.a - pr.a),
+      deltaPct: deltaPct !== null ? Number(deltaPct.toFixed(1)) : null,
+      attPct: Number(attPct.toFixed(1)),
+      isAlert,
+      isSevere,
+    };
+    scopedLocations.push(item);
+    if (isAlert) mealAlerts.push(item);
+
+    if (c.ra > 0 && pr.ra > 0) {
       const rDeltaPct = ((c.ra / pr.ra) - 1) * 100;
       if (rDeltaPct <= -thr) revAlertCount++;
     }
   }
-  allDroppingLocations.sort((a, b) => a.deltaPct - b.deltaPct);
+  scopedLocations.sort((a, b) => (a.deltaPct ?? 999) - (b.deltaPct ?? 999));
   mealAlerts.sort((a, b) => a.deltaPct - b.deltaPct);
+  const allDroppingLocations = scopedLocations.filter((x) => x.deltaPct !== null && x.deltaPct < 0);
 
-  // Main trend chart (Actual vs Plan)
+  // Main trend chart: Actual (current period) vs Actual (previous period)
   const trendSeries = buckets.map((b) => {
-    const ag = sumRangeForLocs(scopedOpen, [b.start, b.end]);
+    const ag = calcMetricForLocs(scopedOpen, [b.start, b.end], useWeekdayAvg);
+    const pag = calcMetricForLocs(scopedOpen, [b.prevStart, b.prevEnd], useWeekdayAvg);
     return {
       label: b.label,
       actual: Math.round(ag.a),
-      plan: Math.round(ag.p),
+      prevActual: Math.round(pag.a),
     };
   });
 
@@ -631,51 +696,62 @@ router.get('/alert-overview', (req, res) => {
   }
   const industryRows = [...indGroups.entries()]
     .map(([ind, locs]) => {
-      const c = sumRangeForLocs(locs, curRange);
-      const pr = sumRangeForLocs(locs, prevRange);
-      const series = buckets.map((b) => Math.round(sumRangeForLocs(locs, [b.start, b.end]).a));
+      const c = calcMetricForLocs(locs, curRange, useWeekdayAvg);
+      const pr = calcMetricForLocs(locs, prevRange, useWeekdayAvg);
+      const series = buckets.map((b) => Math.round(calcMetricForLocs(locs, [b.start, b.end], useWeekdayAvg).a));
       const deltaPct = pr.a > 0 ? ((c.a / pr.a) - 1) * 100 : 0;
-      const attPct = c.p > 0 ? (c.a / c.p) * 100 : 0;
-      const alertCount = mealAlerts.filter((m) => m.industry === ind).length;
+      const indAlerts = mealAlerts.filter((m) => m.industry === ind);
       return {
         industry: ind,
         actual: Math.round(c.a),
-        plan: Math.round(c.p),
-        attPct: Number(attPct.toFixed(1)),
+        prevActual: Math.round(pr.a),
         deltaPct: Number(deltaPct.toFixed(1)),
-        alertCount,
+        totalKitchens: locs.length,
+        alertCount: indAlerts.length,
+        severeCount: indAlerts.filter((m) => m.isSevere).length,
         series,
       };
     })
-    .filter((r) => r.actual > 0 || r.plan > 0)
+    .filter((r) => r.actual > 0 || r.prevActual > 0)
     .sort((a, b) => b.actual - a.actual)
     .map((r, idx) => ({
       ...r,
       color: INDUSTRY_COLORS[idx % INDUSTRY_COLORS.length],
     }));
 
-  // Segment comparison table (always across openAll)
-  const segmentRows = SCOPE_DEFS.map((sd) => {
-    const locs = openAll.filter((l) => matchScope(l, sd.key));
-    const c = sumRangeForLocs(locs, curRange);
-    const pr = sumRangeForLocs(locs, prevRange);
-    const series = buckets.map((b) => Math.round(sumRangeForLocs(locs, [b.start, b.end]).a));
-    const deltaPct = pr.a > 0 ? ((c.a / pr.a) - 1) * 100 : 0;
-    const attPct = c.p > 0 ? (c.a / c.p) * 100 : 0;
-    const yoyPct = c.y > 0 ? ((c.a / c.y) - 1) * 100 : null;
-    const alertCount = allDroppingLocations.filter((m) => m.isAlert && matchScope(m, sd.key)).length;
-    return {
-      key: sd.key,
-      label: sd.label,
-      actual: Math.round(c.a),
-      plan: Math.round(c.p),
-      attPct: Number(attPct.toFixed(1)),
-      deltaPct: Number(deltaPct.toFixed(1)),
-      yoyPct: yoyPct !== null ? Number(yoyPct.toFixed(1)) : null,
-      alertCount,
-      series,
-    };
+  // Segment comparison table — STRICTLY filtered to active scope
+  const activeSegmentDefs = SCOPE_DEFS.filter((sd) => {
+    if (scope === 'all') return true;
+    if (scope === 'A' || scope === 'B') {
+      return sd.key === scope || (sd.key !== 'all' && sd.key !== 'A' && sd.key !== 'B');
+    }
+    return sd.key === scope || sd.key === 'A' || sd.key === 'B';
   });
+
+  const segmentRows = activeSegmentDefs
+    .map((sd) => {
+      const locs = scopedOpen.filter((l) => matchScope(l, sd.key));
+      if (locs.length === 0) return null;
+      const c = calcMetricForLocs(locs, curRange, useWeekdayAvg);
+      const pr = calcMetricForLocs(locs, prevRange, useWeekdayAvg);
+      const series = buckets.map((b) => Math.round(calcMetricForLocs(locs, [b.start, b.end], useWeekdayAvg).a));
+      const deltaPct = pr.a > 0 ? ((c.a / pr.a) - 1) * 100 : 0;
+      const yoyPct = c.y > 0 ? ((c.a / c.y) - 1) * 100 : null;
+      const segAlerts = mealAlerts.filter((m) => matchScope(m, sd.key));
+      return {
+        key: sd.key,
+        label: sd.label,
+        actual: Math.round(c.a),
+        prevActual: Math.round(pr.a),
+        deltaPct: Number(deltaPct.toFixed(1)),
+        yoyPct: yoyPct !== null ? Number(yoyPct.toFixed(1)) : null,
+        totalKitchens: locs.length,
+        alertCount: segAlerts.length,
+        severeCount: segAlerts.filter((m) => m.isSevere).length,
+        series,
+      };
+    })
+    .filter(Boolean);
 
   const mealDeltaPct = prevAgg.a > 0 ? ((curAgg.a / prevAgg.a) - 1) * 100 : 0;
   const mealAttPct = curAgg.p > 0 ? (curAgg.a / curAgg.p) * 100 : 0;
@@ -688,6 +764,7 @@ router.get('/alert-overview', (req, res) => {
   res.json({
     asOfDate,
     mode,
+    metric,
     sel: safeSel,
     scope,
     thr,
@@ -725,6 +802,7 @@ router.get('/alert-overview', (req, res) => {
     segmentRows,
     alertRows: mealAlerts,
     allDroppingLocations,
+    scopedLocations,
   });
 });
 

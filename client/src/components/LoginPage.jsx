@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Utensils, Lock, User, ShieldCheck, AlertCircle } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { useI18n, LanguageSwitcher } from '../context/I18nContext';
 
 const DEMO_ACCOUNTS = [
   { label: 'Admin (Toàn quyền)', username: 'admin', pass: 'Admin@123', badge: 'bg-indigo-100 text-indigo-700' },
@@ -12,6 +13,7 @@ const DEMO_ACCOUNTS = [
 
 export default function LoginPage() {
   const { login } = useAuth();
+  const { t } = useI18n();
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
@@ -47,14 +49,18 @@ export default function LoginPage() {
   return (
     <div className="min-h-screen bg-gradient-to-br from-slate-900 via-blue-950 to-slate-900 flex items-center justify-center p-4">
       <div className="w-full max-w-md bg-white rounded-2xl shadow-2xl overflow-hidden">
-        <div className="bg-blue-700 px-6 py-6 text-white">
+        <div className="bg-blue-700 px-6 py-5 text-white">
+          <div className="flex items-center justify-between gap-2 mb-3">
+            <span className="text-[11px] font-semibold text-blue-100 uppercase tracking-wider">Welstory Vietnam</span>
+            <LanguageSwitcher />
+          </div>
           <div className="flex items-center gap-3">
             <div className="p-2.5 bg-white/15 rounded-xl">
               <Utensils className="w-7 h-7" />
             </div>
             <div>
-              <h1 className="text-xl font-bold tracking-tight">Meal Alert System</h1>
-              <p className="text-blue-100 text-xs mt-0.5">Quản lý & Cảnh báo Suất ăn Hàng ngày</p>
+              <h1 className="text-xl font-bold tracking-tight">{t('loginTitle')}</h1>
+              <p className="text-blue-100 text-xs mt-0.5">{t('loginSubtitle')}</p>
             </div>
           </div>
         </div>
@@ -69,7 +75,7 @@ export default function LoginPage() {
 
           <form onSubmit={handleSubmit} className="space-y-4">
             <div>
-              <label className="block text-sm font-medium text-slate-700 mb-1">Tên đăng nhập</label>
+              <label className="block text-sm font-medium text-slate-700 mb-1">{t('username')}</label>
               <div className="relative">
                 <User className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
                 <input
@@ -84,7 +90,7 @@ export default function LoginPage() {
             </div>
 
             <div>
-              <label className="block text-sm font-medium text-slate-700 mb-1">Mật khẩu</label>
+              <label className="block text-sm font-medium text-slate-700 mb-1">{t('password')}</label>
               <div className="relative">
                 <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
                 <input

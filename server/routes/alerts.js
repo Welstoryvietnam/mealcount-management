@@ -6,6 +6,7 @@ const { formatVND, getYesterdayISO } = require('../utils/calculations');
 
 const router = express.Router();
 router.use(requireAuth);
+router.use(requireRole('admin'));
 
 function buildAlertPayload(user, date, block) {
   const locations = getScopedLocations(user, block);

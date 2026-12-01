@@ -1,8 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { Calendar, RefreshCw, ChevronDown, ChevronRight, Columns2, Utensils, DollarSign } from 'lucide-react';
 import { apiFetch } from '../api';
-
-const DOW_EN_VN = ['Chủ Nhật', 'Thứ Hai', 'Thứ Ba', 'Thứ Tư', 'Thứ Năm', 'Thứ Sáu', 'Thứ Bảy'];
+import { useI18n } from '../context/I18nContext';
 
 function fmtNumber(raw, divisor, decimals) {
   const val = (Number(raw) || 0) / divisor;
@@ -98,6 +97,7 @@ function HeroSummaryCard({
   active = false,
   onSelect,
 }) {
+  const { t } = useI18n();
   const { summary, totalRow } = panelData;
   const dayDiffScaled = (Number(totalRow.dayDiffPlan) || 0) / divisor;
   const negThr = decimals > 0 ? -0.05 : -0.5;
@@ -119,14 +119,13 @@ function HeroSummaryCard({
           : 'border border-[#d2e3c6] shadow-xs hover:border-blue-300'
       }`}
     >
-      {/* Editorial Title */}
       <div className="flex items-center gap-2.5">
         {kind === 'meal' ? <MealHeaderIllustration /> : <RevenueHeaderIllustration />}
         <div className="flex-1 min-w-0">
           <div className="flex items-center gap-1.5">
             <span className="text-xl leading-none font-black text-[#f96332] select-none">&ldquo;</span>
             <span className="text-[10.5px] font-bold uppercase tracking-wider text-slate-500">
-              {kind === 'meal' ? 'Báo cáo suất ăn hàng ngày' : 'Báo cáo doanh thu hàng ngày'}
+              {kind === 'meal' ? t('d2MealBannerSub') : t('d2RevBannerSub')}
             </span>
           </div>
           <h2 className="text-xs sm:text-sm font-extrabold tracking-tight text-slate-900 uppercase leading-snug truncate">
@@ -135,12 +134,10 @@ function HeroSummaryCard({
         </div>
       </div>
 
-      {/* Balanced 2-Box Hero */}
       <div className="grid grid-cols-1 sm:grid-cols-[1fr_1.18fr] gap-2.5 items-stretch">
-        {/* Left Orange Pill */}
         <div className="bg-gradient-to-br from-[#fcb94d] to-[#f4a530] rounded-[20px] px-4 py-3 flex flex-col items-center justify-center gap-1 shadow-xs">
           <span className="text-[10px] font-bold uppercase tracking-wider text-white/90">
-            Thực tế ngày {dateInfo.dNum}/{dateInfo.mNum}
+            {t('d2ActualDay')} {dateInfo.dNum}/{dateInfo.mNum}
           </span>
           <div className="flex items-baseline justify-center gap-1.5">
             <span className="text-3xl sm:text-[42px] leading-none font-black text-white tracking-tight tabular-nums drop-shadow-xs">
@@ -159,14 +156,17 @@ function HeroSummaryCard({
                 : 'bg-white/90 text-slate-700'
             }`}
           >
-            {isDayNeg ? `▲ ${diffAbsStr} vs KH` : isDayPos ? `+${diffAbsStr} vs KH` : 'Đạt KH ngày'}
+            {isDayNeg
+              ? `▲ ${diffAbsStr} ${t('d2VsPlan')}`
+              : isDayPos
+              ? `+${diffAbsStr} ${t('d2VsPlan')}`
+              : t('d2PlanMetDay')}
           </span>
         </div>
 
-        {/* Right Purple-Bordered Box */}
         <div className="bg-white/85 border-2 border-[#b197fc] rounded-[20px] px-4 py-2.5 flex flex-col justify-center gap-1.5">
           <div className="grid grid-cols-[118px_1fr] items-baseline gap-2">
-            <span className="text-xs font-bold text-slate-700">Lũy kế tháng</span>
+            <span className="text-xs font-bold text-slate-700">{t('d2Mtd')}</span>
             <div className="text-right tabular-nums whitespace-nowrap">
               <span className="text-base font-black text-slate-900">
                 {fmtHeroNumber(summary.mtdActual, divisor)}
@@ -177,7 +177,7 @@ function HeroSummaryCard({
 
           <div className="space-y-1">
             <div className="grid grid-cols-[118px_1fr] items-baseline gap-2">
-              <span className="text-xs font-bold text-slate-700">Tỉ lệ hoàn thành</span>
+              <span className="text-xs font-bold text-slate-700">{t('d2Completion')}</span>
               <span
                 className={`text-right text-base font-black tabular-nums ${
                   summary.completionPct >= 100 ? 'text-emerald-600' : 'text-[#dc2626]'
@@ -197,7 +197,7 @@ function HeroSummaryCard({
           </div>
 
           <div className="grid grid-cols-[118px_1fr] items-center gap-2">
-            <span className="text-xs font-bold text-slate-700">So với năm ngoái</span>
+            <span className="text-xs font-bold text-slate-700">{t('d2Yoy')}</span>
             <div className="text-right">
               <span
                 className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-black tabular-nums ${
@@ -227,14 +227,15 @@ function UnifiedStatusTable({
   openSections,
   onToggleSection,
 }) {
+  const { t, tIndustry } = useI18n();
   const { totalRow, groupRows, blockRows, industryRows } = panelData;
   const { dNum, mNum, dowLabel, sameDowShortDate } = dateInfo;
   const shortDate = `${dNum}/${mNum}`;
 
   const sections = [
-    { key: 'group', title: `NHÓM A / B (${groupRows.length})`, rows: groupRows, alignLeft: false },
-    { key: 'block', title: `KHỐI ĐIỀU HÀNH (${blockRows.length})`, rows: blockRows, alignLeft: false },
-    { key: 'industry', title: `NGÀNH NGHỀ (${industryRows.length})`, rows: industryRows, alignLeft: true },
+    { key: 'group', title: `${t('d2SecGroup')} (${groupRows.length})`, rows: groupRows, alignLeft: false },
+    { key: 'block', title: `${t('d2SecBlock')} (${blockRows.length})`, rows: blockRows, alignLeft: false },
+    { key: 'industry', title: `${t('d2SecIndustry')} (${industryRows.length})`, rows: industryRows, alignLeft: true },
   ];
 
   const renderDataRow = (r, keyPrefix, isTotal = false, alignLeft = false) => (
@@ -255,9 +256,8 @@ function UnifiedStatusTable({
             : 'text-left pl-5 font-semibold text-slate-800'
         }`}
       >
-        {isTotal ? 'TỔNG TOÀN CÔNG TY' : r.label}
+        {isTotal ? t('d2CompanyTotal') : keyPrefix === 'industry' ? tIndustry(r.label) : r.label}
       </td>
-      {/* Hôm nay */}
       <td className="px-2 py-1.5 text-right tabular-nums text-slate-900 font-semibold whitespace-nowrap">
         {fmtNumber(r.dayActual, divisor, decimals)}
       </td>
@@ -269,7 +269,6 @@ function UnifiedStatusTable({
         {fmtNumber(r.dayLy, divisor, decimals)}
       </td>
       <DiffCell raw={r.dayDiffLy} divisor={divisor} decimals={decimals} bold={isTotal} />
-      {/* Cùng thứ năm trước */}
       <td className="px-2 py-1.5 text-right tabular-nums text-slate-800 whitespace-nowrap bg-[#eff6ff]/70 border-l border-sky-200">
         {fmtNumber(r.dayLySameDow, divisor, decimals)}
       </td>
@@ -280,7 +279,6 @@ function UnifiedStatusTable({
         bold={isTotal}
         extraClass="bg-[#eff6ff]/70"
       />
-      {/* Lũy kế tháng */}
       <td className="px-2 py-1.5 text-right tabular-nums text-slate-900 font-semibold whitespace-nowrap bg-[#f7f5ff]/70 border-l border-purple-200">
         {fmtNumber(r.mtdActual, divisor, decimals)}
       </td>
@@ -304,65 +302,62 @@ function UnifiedStatusTable({
               rowSpan={2}
               className="px-3 py-2 text-left font-extrabold text-slate-800 bg-[#edf2ec] border border-slate-300/80 min-w-[165px]"
             >
-              Phân loại <span className="font-normal text-[10.5px] text-slate-500">({unitLabel})</span>
+              {t('d2ColCategory')} <span className="font-normal text-[10.5px] text-slate-500">({unitLabel})</span>
             </th>
             <th
               colSpan={7}
               className="px-2 py-1.5 text-center font-extrabold text-slate-900 bg-[#f6c465] border border-amber-400/70"
             >
-              Hôm nay ({dowLabel} — {shortDate})
+              {t('d2GroupToday')} ({dowLabel} — {shortDate})
             </th>
             <th
               colSpan={5}
               className="px-2 py-1.5 text-center font-extrabold text-slate-900 bg-[#b9a7f8] border border-purple-400/70"
             >
-              Lũy kế tháng (01/{mNum} ~ {shortDate})
+              {t('d2GroupMtd')} (01/{mNum} ~ {shortDate})
             </th>
           </tr>
           <tr className="text-[10.5px] font-bold text-slate-800">
             <th className="px-1.5 py-1.5 text-center bg-[#f9d792] border border-amber-300/80 whitespace-nowrap">
-              Năm nay ({shortDate})
+              {t('d2ColThisYear')} ({shortDate})
             </th>
             <th className="px-1.5 py-1.5 text-center bg-[#f9d792] border border-amber-300/80 whitespace-nowrap">
-              Kế hoạch
+              {t('d2ColPlan')}
             </th>
             <th className="px-1.5 py-1.5 text-center bg-[#f9d792] border border-amber-300/80 whitespace-nowrap">
-              So với KH
+              {t('d2ColVsPlan')}
             </th>
             <th className="px-1.5 py-1.5 text-center bg-[#f9d792] border border-amber-300/80 whitespace-nowrap">
-              Năm ngoái ({shortDate})
+              {t('d2ColLastYear')} ({shortDate})
             </th>
             <th className="px-1.5 py-1.5 text-center bg-[#f9d792] border border-amber-300/80 whitespace-nowrap">
-              So với NT
+              {t('d2ColVsLy')}
             </th>
             <th className="px-1.5 py-1.5 text-center bg-[#cfe8ff] border border-sky-300/80 whitespace-nowrap">
-              Cùng thứ NT ({sameDowShortDate || shortDate})
+              {t('d2ColSameDowLy')} ({sameDowShortDate || shortDate})
             </th>
             <th className="px-1.5 py-1.5 text-center bg-[#cfe8ff] border border-sky-300/80 whitespace-nowrap">
-              So cùng thứ
+              {t('d2ColVsSameDow')}
             </th>
             <th className="px-1.5 py-1.5 text-center bg-[#d5c8fb] border border-purple-300/80 whitespace-nowrap">
-              Năm nay
+              {t('d2ColThisYear')}
             </th>
             <th className="px-1.5 py-1.5 text-center bg-[#d5c8fb] border border-purple-300/80 whitespace-nowrap">
-              Kế hoạch
+              {t('d2ColPlan')}
             </th>
             <th className="px-1.5 py-1.5 text-center bg-[#d5c8fb] border border-purple-300/80 whitespace-nowrap">
-              So với KH
+              {t('d2ColVsPlan')}
             </th>
             <th className="px-1.5 py-1.5 text-center bg-[#d5c8fb] border border-purple-300/80 whitespace-nowrap">
-              Năm ngoái
+              {t('d2ColLastYear')}
             </th>
             <th className="px-1.5 py-1.5 text-center bg-[#d5c8fb] border border-purple-300/80 whitespace-nowrap">
-              So với NT
+              {t('d2ColVsLy')}
             </th>
           </tr>
         </thead>
         <tbody>
-          {/* Single Company Total Row */}
           {renderDataRow(totalRow, 'total', true, false)}
-
-          {/* 3 Collapsible Sections */}
           {sections.map((sec) => {
             const isOpen = openSections[sec.key];
             return (
@@ -389,8 +384,9 @@ function UnifiedStatusTable({
 }
 
 export default function DashboardPage() {
+  const { lang, t, tDow } = useI18n();
   const [date, setDate] = useState('');
-  const [viewMode, setViewMode] = useState('meals'); // 'meals' | 'revenue' | 'split'
+  const [viewMode, setViewMode] = useState('meals');
   const [openSections, setOpenSections] = useState({ group: true, block: true, industry: true });
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -435,25 +431,31 @@ export default function DashboardPage() {
       dNum: d,
       mNum: m,
       year: y,
-      dowLabel: DOW_EN_VN[dt.getDay()] || '',
+      dowLabel: tDow(dt.getDay()),
       sameDowShortDate,
     };
   })();
 
-  const mealTitle = `THỰC TRẠNG SUẤT ĂN NGÀY ${dateInfo.dNum} THÁNG ${dateInfo.mNum} NĂM ${dateInfo.year}`;
-  const revTitle = `THỰC TRẠNG DOANH THU NGÀY ${dateInfo.dNum} THÁNG ${dateInfo.mNum} NĂM ${dateInfo.year}`;
+  const mealTitle =
+    lang === 'ko'
+      ? `${dateInfo.year}년 ${dateInfo.mNum}월 ${dateInfo.dNum}일 식수 현황`
+      : lang === 'en'
+      ? `DAILY MEAL STATUS — ${dateInfo.dNum}/${dateInfo.mNum}/${dateInfo.year}`
+      : `THỰC TRẠNG SUẤT ĂN NGÀY ${dateInfo.dNum} THÁNG ${dateInfo.mNum} NĂM ${dateInfo.year}`;
+
+  const revTitle =
+    lang === 'ko'
+      ? `${dateInfo.year}년 ${dateInfo.mNum}월 ${dateInfo.dNum}일 매출 현황`
+      : lang === 'en'
+      ? `DAILY REVENUE STATUS — ${dateInfo.dNum}/${dateInfo.mNum}/${dateInfo.year}`
+      : `THỰC TRẠNG DOANH THU NGÀY ${dateInfo.dNum} THÁNG ${dateInfo.mNum} NĂM ${dateInfo.year}`;
 
   return (
     <div className="space-y-4">
-      {/* Top Bar */}
       <div className="bg-white border border-slate-200 rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-3 shadow-xs">
         <div>
-          <h1 className="text-lg font-bold text-slate-900">
-            Dashboard 2: Thực trạng Suất ăn &amp; Doanh thu
-          </h1>
-          <p className="text-xs text-slate-500">
-            Tổng quan song song Suất ăn &amp; Doanh thu · Bảng phân cấp 13 cột theo Nhóm A/B, Khối FS và Ngành nghề
-          </p>
+          <h1 className="text-lg font-bold text-slate-900">{t('d2Title')}</h1>
+          <p className="text-xs text-slate-500">{t('d2Subtitle')}</p>
         </div>
 
         <div className="flex items-center gap-2">
@@ -472,7 +474,7 @@ export default function DashboardPage() {
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
-            Cập nhật
+            {t('update')}
           </button>
         </div>
       </div>
@@ -485,17 +487,16 @@ export default function DashboardPage() {
 
       {loading && !data && (
         <div className="bg-white border border-slate-200 rounded-2xl p-12 text-center text-sm text-slate-500">
-          Đang tổng hợp dữ liệu suất ăn &amp; doanh thu...
+          {t('d2Loading')}
         </div>
       )}
 
       {data && (
         <>
-          {/* Tầng 1: 2 Khối Hero Tổng quan đặt ngang hàng 50/50 */}
           <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
             <HeroSummaryCard
               title={mealTitle}
-              unitLabel="Nghìn suất"
+              unitLabel={t('d2MealUnit')}
               panelData={data.meals}
               dateInfo={dateInfo}
               divisor={1000}
@@ -507,7 +508,7 @@ export default function DashboardPage() {
 
             <HeroSummaryCard
               title={revTitle}
-              unitLabel="Triệu đồng"
+              unitLabel={t('d2RevUnit')}
               panelData={data.revenue}
               dateInfo={dateInfo}
               divisor={1e6}
@@ -518,7 +519,6 @@ export default function DashboardPage() {
             />
           </div>
 
-          {/* Tầng 2: Thanh công cụ chuyển đổi + Bảng phân cấp toàn chiều rộng */}
           <div className="bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden">
             <div className="px-4 py-3 border-b border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-3">
               <div className="flex flex-wrap items-center gap-1.5">
@@ -532,7 +532,7 @@ export default function DashboardPage() {
                   }`}
                 >
                   <Utensils className="w-3.5 h-3.5" />
-                  Suất ăn (Nghìn suất)
+                  {t('d2BtnMeals')}
                 </button>
                 <button
                   type="button"
@@ -544,7 +544,7 @@ export default function DashboardPage() {
                   }`}
                 >
                   <DollarSign className="w-3.5 h-3.5" />
-                  Doanh thu (Triệu đồng)
+                  {t('d2BtnRevenue')}
                 </button>
                 <button
                   type="button"
@@ -556,12 +556,12 @@ export default function DashboardPage() {
                   }`}
                 >
                   <Columns2 className="w-3.5 h-3.5" />
-                  Xem 2 cột song song
+                  {t('d2BtnSplit')}
                 </button>
               </div>
 
               <div className="flex items-center gap-2 text-xs text-slate-500">
-                <span>Bấm thanh nhóm để thu gọn/mở rộng</span>
+                <span>{t('d2ToggleHint')}</span>
                 <button
                   type="button"
                   onClick={() => {
@@ -570,7 +570,9 @@ export default function DashboardPage() {
                   }}
                   className="px-2.5 py-1 rounded-md border border-slate-200 bg-white hover:bg-slate-100 text-slate-700 font-semibold cursor-pointer"
                 >
-                  {openSections.group && openSections.block && openSections.industry ? 'Thu gọn tất cả' : 'Mở tất cả'}
+                  {openSections.group && openSections.block && openSections.industry
+                    ? t('d2CollapseAll')
+                    : t('d2ExpandAll')}
                 </button>
               </div>
             </div>
@@ -579,7 +581,7 @@ export default function DashboardPage() {
               <UnifiedStatusTable
                 panelData={data.meals}
                 dateInfo={dateInfo}
-                unitLabel="Nghìn suất"
+                unitLabel={t('d2MealUnit')}
                 divisor={1000}
                 decimals={1}
                 openSections={openSections}
@@ -591,7 +593,7 @@ export default function DashboardPage() {
               <UnifiedStatusTable
                 panelData={data.revenue}
                 dateInfo={dateInfo}
-                unitLabel="Triệu đồng"
+                unitLabel={t('d2RevUnit')}
                 divisor={1e6}
                 decimals={0}
                 openSections={openSections}
@@ -603,12 +605,12 @@ export default function DashboardPage() {
               <div className="grid grid-cols-1 2xl:grid-cols-2 divide-y 2xl:divide-y-0 2xl:divide-x divide-slate-200">
                 <div>
                   <div className="px-3 py-2 bg-[#eef5e9] border-b border-slate-200 text-xs font-extrabold text-slate-800 uppercase">
-                    Suất ăn (Nghìn suất)
+                    {t('d2BtnMeals')}
                   </div>
                   <UnifiedStatusTable
                     panelData={data.meals}
                     dateInfo={dateInfo}
-                    unitLabel="Nghìn suất"
+                    unitLabel={t('d2MealUnit')}
                     divisor={1000}
                     decimals={1}
                     compact
@@ -618,12 +620,12 @@ export default function DashboardPage() {
                 </div>
                 <div>
                   <div className="px-3 py-2 bg-[#eef5e9] border-b border-slate-200 text-xs font-extrabold text-slate-800 uppercase">
-                    Doanh thu (Triệu đồng)
+                    {t('d2BtnRevenue')}
                   </div>
                   <UnifiedStatusTable
                     panelData={data.revenue}
                     dateInfo={dateInfo}
-                    unitLabel="Triệu đồng"
+                    unitLabel={t('d2RevUnit')}
                     divisor={1e6}
                     decimals={0}
                     compact
@@ -635,7 +637,7 @@ export default function DashboardPage() {
             )}
 
             <div className="px-4 py-2.5 bg-slate-50 border-t border-slate-200 text-[11px] text-slate-500">
-              ※ Chi tiết từng địa điểm xem tại mục Báo cáo Excel &amp; Email hoặc Thực tế D-1. Bấm trực tiếp vào thẻ Tổng quan Suất ăn / Doanh thu phía trên để chuyển bảng nhanh.
+              {t('d2Footnote')}
             </div>
           </div>
         </>

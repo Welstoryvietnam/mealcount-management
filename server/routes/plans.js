@@ -11,6 +11,7 @@ const { getTodayISO, getYesterdayISO, shiftDateISO } = require('../utils/calcula
 const router = express.Router();
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 25 * 1024 * 1024 } });
 router.use(requireAuth);
+router.use(requireRole('admin'));
 
 function styleHeader(sheet, color) {
   const row = sheet.getRow(1);
