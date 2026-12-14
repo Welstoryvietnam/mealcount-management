@@ -1,35 +1,23 @@
 import React, { useState } from 'react';
 import {
   LayoutDashboard,
-  BarChart3,
-  CalendarCheck,
-  SlidersHorizontal,
-  FileSpreadsheet,
-  BellRing,
   Users,
   Network,
   LogOut,
-  Utensils,
   Shield,
   PanelLeftClose,
   PanelLeftOpen,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
-import { useI18n, LanguageSwitcher } from '../context/I18nContext';
+import { useI18n } from '../context/I18nContext';
 
 export default function Layout({ activeTab, setActiveTab, children }) {
   const { user, logout } = useAuth();
   const { t, tRole } = useI18n();
   const [collapsed, setCollapsed] = useState(false);
-  const isSingleScreen = activeTab === 'dashboard1';
 
   const navItems = [
     { id: 'dashboard1', label: t('navDashboard1'), icon: LayoutDashboard, roles: ['admin', 'block_manager', 'site_staff', 'viewer'] },
-    { id: 'dashboard', label: t('navDashboard2'), icon: BarChart3, roles: ['admin', 'block_manager', 'site_staff', 'viewer'] },
-    { id: 'meals', label: t('navMeals'), icon: CalendarCheck, roles: ['admin'] },
-    { id: 'standards', label: t('navStandards'), icon: SlidersHorizontal, roles: ['admin'] },
-    { id: 'reports', label: t('navReports'), icon: FileSpreadsheet, roles: ['admin'] },
-    { id: 'alerts', label: t('navAlerts'), icon: BellRing, roles: ['admin'] },
     { id: 'org', label: t('navOrg'), icon: Network, roles: ['admin'] },
     { id: 'users', label: t('navUsers'), icon: Users, roles: ['admin'] },
   ].filter((item) => item.roles.includes(user.role));
@@ -39,22 +27,22 @@ export default function Layout({ activeTab, setActiveTab, children }) {
     : user.allowed_blocks.join(', ');
 
   return (
-    <div className={`min-h-screen flex bg-slate-50 ${isSingleScreen ? 'lg:h-screen lg:overflow-hidden' : ''}`}>
+    <div className="min-h-screen flex bg-slate-50">
       {/* Sidebar */}
       <aside
         className={`${
-          collapsed ? 'w-16' : 'w-60'
-        } bg-slate-900 text-slate-100 flex flex-col shrink-0 transition-all duration-200`}
+          collapsed ? 'w-14' : 'w-52'
+        } bg-slate-900 text-slate-100 flex flex-col shrink-0 transition-all duration-200 sticky top-0 h-screen`}
       >
-        <div className="px-3.5 py-4 border-b border-slate-800 flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <div className="p-2 bg-blue-600 rounded-lg shrink-0">
-              <Utensils className="w-4 h-4 text-white" />
+        <div className="px-3 py-3.5 border-b border-slate-800 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <div className="w-7 h-7 bg-blue-600 rounded-lg shrink-0 flex items-center justify-center font-black text-white text-sm tracking-tight">
+              M
             </div>
             {!collapsed && (
               <div className="min-w-0">
                 <div className="font-bold text-sm tracking-tight truncate">{t('appTitle')}</div>
-                <div className="text-[11px] text-slate-400 truncate">{t('appSubtitle')}</div>
+                <div className="text-[10.5px] text-slate-400 truncate">{t('appSubtitle')}</div>
               </div>
             )}
           </div>
@@ -66,12 +54,6 @@ export default function Layout({ activeTab, setActiveTab, children }) {
           >
             {collapsed ? <PanelLeftOpen className="w-4 h-4" /> : <PanelLeftClose className="w-4 h-4" />}
           </button>
-        </div>
-
-        {/* Language Flag Switcher (VN / EN / KR) */}
-        <div className={`px-2.5 py-2 border-b border-slate-800 flex ${collapsed ? 'justify-center' : 'items-center justify-between'}`}>
-          {!collapsed && <span className="text-[11px] font-medium text-slate-400">{t('languageLabel')}</span>}
-          <LanguageSwitcher compact={collapsed} dark />
         </div>
 
         <nav className="flex-1 px-2 py-3 space-y-1 overflow-y-auto">
@@ -125,18 +107,8 @@ export default function Layout({ activeTab, setActiveTab, children }) {
       </aside>
 
       {/* Main content */}
-      <main
-        className={`flex-1 min-w-0 ${
-          isSingleScreen ? 'lg:h-screen lg:overflow-hidden overflow-y-auto' : 'overflow-y-auto'
-        }`}
-      >
-        <div
-          className={
-            isSingleScreen
-              ? 'w-full h-full p-2.5 sm:p-3 flex flex-col'
-              : 'max-w-[1600px] mx-auto p-5'
-          }
-        >
+      <main className="flex-1 min-w-0 overflow-y-auto">
+        <div className="w-full p-2.5 sm:p-3">
           {children}
         </div>
       </main>

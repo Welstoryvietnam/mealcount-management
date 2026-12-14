@@ -1,8 +1,13 @@
 const express = require('express');
+const multer = require('multer');
 const { db } = require('../db');
-const { getScopedLocations, canAccessLocation, requireAuth } = require('../auth');
+const { getScopedLocations, canAccessLocation, requireAuth, requireRole } = require('../auth');
 const { computePeriod, summarize, monthBounds, dateList } = require('../services/metrics');
+const { computeHrOtAlerts, computeOtForecast } = require('../services/hrOtAnalytics');
+const { buildHrOtTemplateWorkbook, importHrOtWorkbook, buildMealcountReportWorkbook } = require('../services/hrOtExcel');
 const { getYesterdayISO, shiftDateISO, DEFAULT_THRESHOLD_PCT } = require('../utils/calculations');
+
+const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 15 * 1024 * 1024 } });
 
 const router = express.Router();
 router.use(requireAuth);
@@ -960,6 +965,128 @@ router.get('/exec-status', (req, res) => {
     meals: buildPanel(false),
     revenue: buildPanel(true),
   });
+});
+
+// ==================== MEALCOUNT HR / OT / EFFICIENCY DASHBOARDS ====================
+
+// Screen 1: Suất ăn, Nhân sự, OT & Cảnh báo (Mục 1 -> 6)
+router.get('/hr-ot-alerts', (req, res) => {
+  try {
+    const userLocations = getScopedLocations(req.user);
+    const period = ['day', 'week', 'month'].includes(req.query.period) ? req.query.period : 'day';
+    const refDate = req.query.refDate || '';
+    const groupAb = req.query.group_ab || 'ALL';
+    const block = req.query.block || 'ALL';
+    const industry = req.query.industry || 'ALL';
+    const thresholdPct = Number(req.query.threshold) || DEFAULT_THRESHOLD_PCT;
+
+    const data = computeHrOtAlerts({
+      userLocations,
+      period,
+      refDate,
+      groupAb,
+      block,
+      industry,
+      thresholdPct,
+    });
+    res.json(data);
+  } catch (err) {
+    console.error('[hr-ot-alerts]', err);
+    res.status(500).json({ error: err.message || 'Lỗi tính toán dữ liệu suất ăn, nhân sự & OT' });
+  }
+});
+
+// Screen 2: Dự tính OT & Hiệu suất Tháng (7 KPI + Mục 6 -> 8)
+router.get('/ot-forecast', (req, res) => {
+  try {
+    const userLocations = getScopedLocations(req.user);
+    const refDate = req.query.refDate || '';
+    const groupAb = req.query.group_ab || 'ALL';
+    const block = req.query.block || 'ALL';
+    const industry = req.query.industry || 'ALL';
+
+    const data = computeOtForecast({
+      userLocations,
+      refDate,
+      groupAb,
+      block,
+      industry,
+    });
+    res.json(data);
+  } catch (err) {
+    console.error('[ot-forecast]', err);
+    res.status(500).json({ error: err.message || 'Lỗi tính toán dự tính OT & hiệu suất' });
+  }
+});
+
+// Download Excel template (Admin only)
+router.get('/hr-ot-template', requireRole('admin'), async (req, res) => {
+  try {
+    const buf = await buildHrOtTemplateWorkbook(req.query.refDate);
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    res.setHeader('Content-Disposition', 'attachment; filename="Mealcount_HR_OT_Plan_Template.xlsx"');
+    res.send(Buffer.from(buf));
+  } catch (err) {
+    console.error('[hr-ot-template]', err);
+    res.status(500).json({ error: err.message || 'Lỗi tạo file mẫu Excel' });
+  }
+});
+
+// Upload HR/OT/Plan Excel (Admin only)
+router.post('/import-hr-ot-excel', requireRole('admin'), upload.single('file'), async (req, res) => {
+  try {
+    if (!req.file || !req.file.buffer) {
+      return res.status(400).json({ error: 'Vui lòng chọn file Excel (.xlsx)' });
+    }
+    const defaultMonth = /^\d{4}-\d{2}$/.test(req.body.month || '')
+      ? req.body.month
+      : getDefaultReportDate().slice(0, 7);
+    const stats = await importHrOtWorkbook(req.file.buffer, req.user.username, defaultMonth);
+    const parts = [];
+    if (stats.masterRows) parts.push(`${stats.masterRows} địa điểm`);
+    if (stats.mealRows) parts.push(`${stats.mealRows} dòng suất ăn`);
+    parts.push(`${stats.staffRows} dòng nhân sự`, `${stats.otRows} dòng OT`, `${stats.planRows} kế hoạch OT`);
+    res.json({
+      ok: true,
+      message: `Đã nạp thành công: ${parts.join(', ')}.`,
+      stats,
+    });
+  } catch (err) {
+    console.error('[import-hr-ot-excel]', err);
+    res.status(400).json({ error: err.message || 'Lỗi đọc file Excel' });
+  }
+});
+
+// Download 6-sheet Mealcount Excel report (All authenticated users, respects active filters & lang)
+router.get('/mealcount-report', async (req, res) => {
+  try {
+    const userLocations = getScopedLocations(req.user, 'ALL');
+    const period = ['day', 'week', 'month'].includes(req.query.period) ? req.query.period : 'day';
+    const refDate = req.query.refDate;
+    const groupAb = req.query.group_ab || 'ALL';
+    const block = req.query.block || 'ALL';
+    const industry = req.query.industry || 'ALL';
+    const thresholdPct = Number(req.query.threshold) || 3;
+    const lang = req.query.lang === 'ko' ? 'ko' : 'vi';
+
+    const buf = await buildMealcountReportWorkbook({
+      userLocations,
+      period,
+      refDate,
+      groupAb,
+      block,
+      industry,
+      thresholdPct,
+      lang,
+    });
+    const dStr = /^\d{4}-\d{2}-\d{2}$/.test(refDate || '') ? refDate : getDefaultReportDate();
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    res.setHeader('Content-Disposition', `attachment; filename="Mealcount_Report_${dStr}_${lang.toUpperCase()}.xlsx"`);
+    res.send(Buffer.from(buf));
+  } catch (err) {
+    console.error('[mealcount-report]', err);
+    res.status(500).json({ error: err.message || 'Lỗi xuất báo cáo Excel' });
+  }
 });
 
 module.exports = router;

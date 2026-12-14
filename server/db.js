@@ -142,6 +142,31 @@ function initSchema() {
       last_sync_status TEXT DEFAULT '',
       last_sync_message TEXT DEFAULT ''
     );
+
+    -- Dữ liệu Nhân sự & Giờ OT theo ngày (hỗ trợ giả lập + nạp Excel thật)
+    CREATE TABLE IF NOT EXISTS daily_hr_ot (
+      code_number TEXT NOT NULL REFERENCES locations(code_number) ON DELETE CASCADE,
+      date TEXT NOT NULL,
+      headcount REAL NOT NULL DEFAULT 0,
+      ot_hours REAL NOT NULL DEFAULT 0,
+      is_demo INTEGER NOT NULL DEFAULT 1,
+      updated_by TEXT DEFAULT '',
+      updated_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+      PRIMARY KEY (code_number, date)
+    );
+    CREATE INDEX IF NOT EXISTS idx_daily_hr_ot_date ON daily_hr_ot(date);
+
+    -- Kế hoạch giờ OT theo tháng cho từng bếp
+    CREATE TABLE IF NOT EXISTS monthly_ot_plans (
+      code_number TEXT NOT NULL REFERENCES locations(code_number) ON DELETE CASCADE,
+      month TEXT NOT NULL,
+      plan_ot_hours REAL NOT NULL DEFAULT 0,
+      is_demo INTEGER NOT NULL DEFAULT 1,
+      updated_by TEXT DEFAULT '',
+      updated_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+      PRIMARY KEY (code_number, month)
+    );
+    CREATE INDEX IF NOT EXISTS idx_monthly_ot_plans_month ON monthly_ot_plans(month);
   `);
 
   // Safe migration: actual revenue per day
@@ -368,9 +393,155 @@ function seedData() {
       db.exec('ROLLBACK');
     }
   }
+
+  seedHrOtDemoData();
+}
+
+function stableHash(str) {
+  let h = 2166136261;
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+
+function seedHrOtDemoData() {
+  const hrCount = db.prepare('SELECT COUNT(*) AS cnt FROM daily_hr_ot').get().cnt;
+  if (hrCount === 0) {
+    const mealRows = db
+      .prepare(`
+        SELECT m.code_number, m.date, m.actual_meals
+        FROM daily_meals m
+        JOIN locations l ON l.code_number = m.code_number
+        WHERE l.is_active = 1
+        ORDER BY m.code_number, m.date
+      `)
+      .all();
+
+    if (mealRows.length > 0) {
+      // Compute baseline weekday average meals per site to make headcount sticky & realistic
+      const siteAvgMap = new Map();
+      for (const r of mealRows) {
+        if (r.actual_meals <= 0) continue;
+        const dow = new Date(`${r.date}T00:00:00Z`).getUTCDay();
+        if (dow >= 1 && dow <= 5) {
+          const cur = siteAvgMap.get(r.code_number) || { sum: 0, cnt: 0 };
+          cur.sum += r.actual_meals;
+          cur.cnt += 1;
+          siteAvgMap.set(r.code_number, cur);
+        }
+      }
+
+      const insertHr = db.prepare(`
+        INSERT OR IGNORE INTO daily_hr_ot (code_number, date, headcount, ot_hours, is_demo, updated_by)
+        VALUES (?, ?, ?, ?, 1, 'system_seed')
+      `);
+
+      db.exec('BEGIN');
+      try {
+        for (const r of mealRows) {
+          const meals = Number(r.actual_meals) || 0;
+          if (meals <= 0) {
+            insertHr.run(r.code_number, r.date, 0, 0);
+            continue;
+          }
+          const siteH = stableHash(r.code_number);
+          const dayH = stableHash(`${r.code_number}:${r.date}`);
+          const dow = new Date(`${r.date}T00:00:00Z`).getUTCDay(); // 0=Sun, 6=Sat
+
+          // Base site efficiency around 9.0 - 9.7 meals/person/day
+          const baseEff = 9.0 + ((siteH % 8) * 0.1);
+          const avgObj = siteAvgMap.get(r.code_number);
+          const siteBaseMeals = avgObj && avgObj.cnt > 0 ? avgObj.sum / avgObj.cnt : meals;
+
+          // Make headcount partially sticky (65% site baseline + 35% daily meals) so drops in meals realistically affect efficiency
+          const blendedMeals = dow >= 1 && dow <= 5 ? (siteBaseMeals * 0.55 + meals * 0.45) : meals;
+          const staffJitter = 0.96 + ((dayH % 9) * 0.01); // 0.96 .. 1.04
+          const headcount = Math.max(1, Math.round((blendedMeals / baseEff) * staffJitter));
+
+          // OT hours per staff depends on weekday vs Sat vs Sun
+          let otPerStaff;
+          if (dow === 6) {
+            otPerStaff = 0.72 + (((dayH >>> 4) % 35) * 0.01); // Sat: 0.72 - 1.06 hrs/staff
+          } else if (dow === 0) {
+            otPerStaff = 0.42 + (((dayH >>> 4) % 26) * 0.01); // Sun: 0.42 - 0.67 hrs/staff
+          } else {
+            otPerStaff = 0.48 + (((dayH >>> 4) % 28) * 0.01); // Weekday: 0.48 - 0.75 hrs/staff
+          }
+          const otHours = Math.round(headcount * otPerStaff * 10) / 10;
+
+          insertHr.run(r.code_number, r.date, headcount, otHours);
+        }
+        db.exec('COMMIT');
+      } catch (e) {
+        db.exec('ROLLBACK');
+        throw e;
+      }
+    }
+  }
+
+  const planCount = db.prepare('SELECT COUNT(*) AS cnt FROM monthly_ot_plans').get().cnt;
+  if (planCount === 0) {
+    const monthlyRows = db
+      .prepare(`
+        SELECT code_number, substr(date, 1, 7) AS month,
+               SUM(ot_hours) AS total_ot,
+               COUNT(*) AS days_with_data
+        FROM daily_hr_ot
+        GROUP BY code_number, substr(date, 1, 7)
+        ORDER BY code_number, month
+      `)
+      .all();
+
+    if (monthlyRows.length > 0) {
+      const insertPlan = db.prepare(`
+        INSERT OR IGNORE INTO monthly_ot_plans (code_number, month, plan_ot_hours, is_demo, updated_by)
+        VALUES (?, ?, ?, 1, 'system_seed')
+      `);
+
+      // Also track previous month full total per site to estimate partial latest month plan realistically
+      const siteMonthTotals = new Map();
+      for (const r of monthlyRows) {
+        siteMonthTotals.set(`${r.code_number}:${r.month}`, Number(r.total_ot) || 0);
+      }
+
+      db.exec('BEGIN');
+      try {
+        for (const r of monthlyRows) {
+          const [y, m] = r.month.split('-').map(Number);
+          const daysInMonth = new Date(y, m, 0).getDate();
+          const daysWithData = Math.max(1, Number(r.days_with_data) || 1);
+          const projectedFull = daysWithData < daysInMonth - 2
+            ? (Number(r.total_ot) / daysWithData) * daysInMonth
+            : Number(r.total_ot);
+
+          const h = stableHash(`${r.code_number}:plan`);
+          const bucket = h % 20;
+          let factor;
+          if (bucket === 0) {
+            // ~5% sites: plan 11-13% lower -> Vượt nghiêm trọng (>10%)
+            factor = 0.87 + ((h % 3) * 0.01);
+          } else if (bucket <= 5) {
+            // ~25% sites: plan 2-8% lower -> Vượt kế hoạch (0-10%)
+            factor = 0.92 + ((h % 6) * 0.01);
+          } else {
+            // ~70% sites: plan 1-14% higher -> Trong kế hoạch
+            factor = 1.01 + ((h % 14) * 0.01);
+          }
+          const planOt = Math.round(projectedFull * factor);
+          insertPlan.run(r.code_number, r.month, planOt);
+        }
+        db.exec('COMMIT');
+      } catch (e) {
+        db.exec('ROLLBACK');
+        throw e;
+      }
+    }
+  }
 }
 
 initSchema();
 seedData();
 
-module.exports = { db };
+module.exports = { db, seedHrOtDemoData };

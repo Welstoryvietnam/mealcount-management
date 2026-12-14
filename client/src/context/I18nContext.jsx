@@ -6,10 +6,10 @@ const DICT = {
   vi: {
     // App & Sidebar
     appTitle: 'Mealcount',
-    appSubtitle: 'Giám sát suất ăn',
+    appSubtitle: 'Suất ăn, Nhân sự & OT',
     loadingSystem: 'Đang tải hệ thống...',
-    navDashboard1: 'Dashboard 1: Cảnh báo Suất ăn',
-    navDashboard2: 'Dashboard 2: Thực trạng Suất ăn & DT',
+    navDashboard1: 'Dashboard Mealcount',
+    navDashboard2: 'Dự tính OT & Hiệu suất',
     navMeals: 'Thực tế D-1 (Suất & DT)',
     navStandards: 'Kế hoạch & Năm trước',
     navReports: 'Báo cáo Excel & Email',
@@ -152,15 +152,102 @@ const DICT = {
     d2SecBlock: 'KHỐI ĐIỀU HÀNH',
     d2SecIndustry: 'NGÀNH NGHỀ',
     d2Footnote: '※ Chi tiết từng địa điểm xem tại mục Báo cáo Excel & Email hoặc Thực tế D-1. Bấm trực tiếp vào thẻ Tổng quan Suất ăn / Doanh thu phía trên để chuyển bảng nhanh.',
+
+    // Mealcount HR / OT / Efficiency (New Screens 1 & 2)
+    mcAllCompany: 'Toàn công ty',
+    mcPeriodDay: 'Kỳ ngày',
+    mcPeriodWeek: 'Kỳ tuần',
+    mcPeriodMonth: 'Kỳ tháng',
+    mcGroupLabel: 'Nhóm',
+    mcBlockLabel: 'Điều hành',
+    mcIndustryLabel: 'Ngành',
+    mcAll: 'Tất cả',
+    mcThresholdLabel: 'Ngưỡng %',
+    mcDemoBanner: 'Dữ liệu dùng chung chưa đầy đủ (đang dùng số giả lập Nhân sự/OT), hãy nạp lại file Excel',
+    mcUploadExcel: 'Nạp Excel',
+    mcDownloadTemplate: 'Tải file mẫu',
+    mcUploadTitle: 'Nạp dữ liệu Nhân sự, Giờ OT & Kế hoạch OT (Excel)',
+    mcUploadDesc: 'Hỗ trợ file .xlsx gồm 3 sheet: Master (Site, Group, FS, Industry, SM, AM), Daily (Date, Site, Meals, Staff, OT), OT_Plan (Site, Plan_OT). Dòng bắt đầu bằng (VD) được bỏ qua. Cũng hỗ trợ mẫu NhanSu/GioOT/Plan.',
+    mcDownloadReport: 'Tải báo cáo Excel',
+    mcUploadSelectFile: 'Chọn file Excel (.xlsx)',
+    mcUploadMonth: 'Tháng áp dụng cho Plan',
+    mcUploading: 'Đang nạp...',
+    mcUploadSubmit: 'Nạp dữ liệu',
+
+    // Screen 1 (Mục 1 -> 6)
+    mcS1Title: '1. So sánh suất ăn, nhân sự, OT với kỳ trước',
+    mcMealsInDay: 'Suất ăn trong ngày',
+    mcMealsAvgWeekday: 'Suất ăn TB ngày thường',
+    mcStaffAvgWeekday: 'Nhân sự TB ngày thường',
+    mcOtHours: 'Giờ OT',
+    mcMeals: 'Suất ăn',
+    mcStaff: 'Nhân sự',
+    mcEfficiency: 'Hiệu suất',
+    mcEfficiencyPerPerson: 'Hiệu suất / người',
+    mcS2Title: '2. Xu hướng 30 ngày gần nhất (theo bộ lọc)',
+    mcS2TitleWeek: '2. Xu hướng các tuần trong năm (theo bộ lọc)',
+    mcS2TitleMonth: '2. Xu hướng 12 tháng trong năm (theo bộ lọc)',
+    mcPartialPeriodNote: 'chưa đủ kỳ',
+    mcS3Title: '3. Tổng hợp cảnh báo theo điều hành',
+    mcScope: 'Phạm vi',
+    mcMealDelta: 'Δ suất ăn',
+    mcS4Title: '4. Xu hướng theo từng điều hành',
+    mcS5Title: '5. Xu hướng theo nhóm ngành',
+    mcS6Title: '6. Chi tiết địa điểm và mức cảnh báo (sắp theo mức độ nghiêm trọng)',
+    mcTotalOtHours: 'Tổng giờ OT',
+    mcAlertCol: 'Cảnh báo',
+    mcDiagnosisCol: 'Nhận định',
+    mcDiagNoMealDrop: 'Suất ăn không giảm',
+    mcDiagCheckProd: 'Suất giảm nhưng nhân sự và OT không giảm: kiểm tra năng suất',
+    mcDiagOtDownStaffFlat: 'OT giảm, nhân sự không giảm',
+    mcDiagStaffDownOtFlat: 'Nhân sự giảm, OT không giảm',
+    mcDiagSyncDrop: 'Giảm đồng bộ nhân sự và OT',
+
+    // Screen 2 (7 KPI + Mục 6 -> 8)
+    mcOtActualPrev: 'OT thực tế',
+    mcOtPlanCurr: 'OT kế hoạch',
+    mcOtForecastCurr: 'OT dự tính',
+    mcHoursUnit: 'giờ',
+    mcAccumulatedPrefix: 'lũy kế',
+    mcDaysUnit: 'ngày',
+    mcDiffVsPlan: 'CL so với kế hoạch',
+    mcDiffVsPlanShort: 'CL so kế hoạch',
+    mcDiffVsPrev: 'CL so với thực tế',
+    mcDiffVsPrevShort: 'CL so',
+    mcEffUnit: 'suất/người/ngày',
+    mcVsPrevPrefix: 'so với',
+    mcS2M6Title: '6. Xu hướng nhân sự, OT, hiệu suất theo tháng',
+    mcS2M7Title: '7. Tổng hợp OT và hiệu suất theo toàn công ty và điều hành',
+    mcS2M8Title: '8. Chi tiết OT và hiệu suất theo địa điểm (vượt kế hoạch xếp trên đầu, cuộn để xem phần còn lại)',
+    mcColActual: 'Thực tế',
+    mcColPlan: 'Kế hoạch',
+    mcColForecast: 'Dự tính',
+    mcQuickConfirm: 'Xác nhận nhanh',
+    mcViewOverSites: 'Xem bếp vượt',
+    mcViewSites: 'Xem bếp',
+    mcOtTrendMonthly: 'Xu hướng OT (theo tháng)',
+    mcStaffTrendMonthly: 'Xu hướng nhân sự (theo tháng)',
+    mcOtWithinPlan: 'Trong kế hoạch',
+    mcOtOverPlan: 'Vượt kế hoạch',
+    mcOtCriticalOver: 'Vượt nghiêm trọng',
+    mcFormulaFootnote: 'OT dự tính = OT lũy kế từ đầu tháng + (TB OT ngày thường × số ngày thường còn lại) + (TB OT thứ 7 × số thứ 7 còn lại) + (TB OT chủ nhật × số chủ nhật còn lại). Hiệu suất = suất ăn TB ngày thường / nhân sự TB ngày thường trong tháng (tháng hiện tại tính đến ngày tham chiếu). Trạng thái: dự tính vượt kế hoạch dưới 10% là Vượt kế hoạch, trên 10% là Vượt nghiêm trọng. Kế hoạch OT trong bản mẫu là số giả lập, nạp file plan (Site, Value) để dùng số thật.',
+    mcFilterByBlockActive: 'Đang lọc theo',
+    mcClearBlockFilter: 'Xem tất cả điều hành',
+    mcTabMeals: 'Suất ăn',
+    mcTabHrOt: 'Nhân sự & OT',
+    mcQuickRedNote: 'Dòng đỏ: suất ăn giảm nhưng nhân sự và OT không giảm',
+    mcQuickNoDrop: 'Không có địa điểm nào giảm suất ăn',
+    mcQuickAlertCountSuffix: 'địa điểm ở mức cảnh báo/nghiêm trọng',
+    mcQuickOverOtSuffix: 'địa điểm vượt kế hoạch OT',
   },
 
   en: {
     // App & Sidebar
     appTitle: 'Mealcount',
-    appSubtitle: 'Daily Meal Monitoring',
+    appSubtitle: 'Meals, Headcount & OT',
     loadingSystem: 'Loading system...',
-    navDashboard1: 'Dashboard 1: Meal Alerts',
-    navDashboard2: 'Dashboard 2: Meal & Revenue Status',
+    navDashboard1: 'Mealcount Dashboard',
+    navDashboard2: 'OT Forecast & Efficiency',
     navMeals: 'Actuals D-1 (Meals & Rev)',
     navStandards: 'Plan & Last Year',
     navReports: 'Excel Reports & Email',
@@ -303,22 +390,109 @@ const DICT = {
     d2SecBlock: 'OPERATING BLOCKS',
     d2SecIndustry: 'INDUSTRIES',
     d2Footnote: '※ See Excel Reports or Actuals D-1 for site-level details. Click either top summary card to quickly switch tables.',
+
+    // Mealcount HR / OT / Efficiency (New Screens 1 & 2)
+    mcAllCompany: 'All Company',
+    mcPeriodDay: 'Daily',
+    mcPeriodWeek: 'Weekly',
+    mcPeriodMonth: 'Monthly',
+    mcGroupLabel: 'Group',
+    mcBlockLabel: 'Block',
+    mcIndustryLabel: 'Industry',
+    mcAll: 'All',
+    mcThresholdLabel: 'Threshold %',
+    mcDemoBanner: 'Shared HR/OT data is simulated or incomplete — please upload Excel to use actual figures',
+    mcUploadExcel: 'Upload Excel',
+    mcDownloadTemplate: 'Download Template',
+    mcUploadTitle: 'Upload Headcount, OT Hours & OT Plan (Excel)',
+    mcUploadDesc: 'Supports .xlsx with 3 sheets: Master (Site, Group, FS, Industry, SM, AM), Daily (Date, Site, Meals, Staff, OT), OT_Plan (Site, Plan_OT). Rows starting with (VD) are skipped.',
+    mcDownloadReport: 'Download Excel Report',
+    mcUploadSelectFile: 'Select Excel file (.xlsx)',
+    mcUploadMonth: 'Target Month for Plan',
+    mcUploading: 'Uploading...',
+    mcUploadSubmit: 'Import Data',
+
+    // Screen 1
+    mcS1Title: '1. Meals, Headcount & OT vs Previous Period',
+    mcMealsInDay: 'Daily Meals',
+    mcMealsAvgWeekday: 'Weekday Avg Meals',
+    mcStaffAvgWeekday: 'Weekday Avg Headcount',
+    mcOtHours: 'OT Hours',
+    mcMeals: 'Meals',
+    mcStaff: 'Headcount',
+    mcEfficiency: 'Efficiency',
+    mcEfficiencyPerPerson: 'Efficiency / Person',
+    mcS2Title: '2. Last 30-Day Trend (Filtered)',
+    mcS2TitleWeek: '2. Weekly Trend This Year (Filtered)',
+    mcS2TitleMonth: '2. Monthly Trend This Year (Filtered)',
+    mcPartialPeriodNote: 'incomplete period',
+    mcS3Title: '3. Alert Summary by Operating Block',
+    mcScope: 'Scope',
+    mcMealDelta: 'Δ Meals',
+    mcS4Title: '4. Trends by Operating Block (separate lines per metric with value labels)',
+    mcS5Title: '5. Trends by Industry Group (separate lines per metric, full tooltip data)',
+    mcS6Title: '6. Site Details & Alert Levels (sorted by severity)',
+    mcTotalOtHours: 'Total OT Hours',
+    mcAlertCol: 'Alert',
+    mcDiagnosisCol: 'Diagnosis',
+    mcDiagNoMealDrop: 'Meals did not drop',
+    mcDiagCheckProd: 'Meals dropped while headcount & OT did not: check productivity',
+    mcDiagOtDownStaffFlat: 'OT decreased, headcount unchanged',
+    mcDiagStaffDownOtFlat: 'Headcount decreased, OT unchanged',
+    mcDiagSyncDrop: 'Headcount and OT decreased in sync',
+
+    // Screen 2
+    mcOtActualPrev: 'Actual OT',
+    mcOtPlanCurr: 'Planned OT',
+    mcOtForecastCurr: 'Forecast OT',
+    mcHoursUnit: 'hrs',
+    mcAccumulatedPrefix: 'YTD',
+    mcDaysUnit: 'days',
+    mcDiffVsPlan: 'Variance vs Plan',
+    mcDiffVsPlanShort: 'vs Plan',
+    mcDiffVsPrev: 'Variance vs Actual',
+    mcDiffVsPrevShort: 'vs',
+    mcEffUnit: 'meals/person/day',
+    mcVsPrevPrefix: 'vs',
+    mcS2M6Title: '6. Monthly Headcount, OT & Efficiency Trend',
+    mcS2M7Title: '7. OT & Efficiency Summary — Company & Operating Blocks',
+    mcS2M8Title: '8. Site-Level OT & Efficiency Details (over-plan sites on top, scroll for more)',
+    mcColActual: 'Actual',
+    mcColPlan: 'Plan',
+    mcColForecast: 'Forecast',
+    mcQuickConfirm: 'Quick Check',
+    mcViewOverSites: 'Check over-plan',
+    mcViewSites: 'Inspect sites',
+    mcOtTrendMonthly: 'OT Trend (Monthly)',
+    mcStaffTrendMonthly: 'Headcount Trend (Monthly)',
+    mcOtWithinPlan: 'Within Plan',
+    mcOtOverPlan: 'Over Plan',
+    mcOtCriticalOver: 'Critical Over',
+    mcFormulaFootnote: 'Forecast OT = YTD OT + (Weekday Avg OT × remaining weekdays) + (Sat Avg OT × remaining Saturdays) + (Sun Avg OT × remaining Sundays). Efficiency = Weekday Avg Meals / Weekday Avg Headcount in the month (current month up to reference date). Status: >0% to ≤10% over plan = Over Plan; >10% over plan = Critical Over. Sample OT plan is simulated; upload a Plan file (Site, Value) for actuals.',
+    mcFilterByBlockActive: 'Filtered by',
+    mcClearBlockFilter: 'Show all blocks',
+    mcTabMeals: 'Meals',
+    mcTabHrOt: 'HR & OT',
+    mcQuickRedNote: 'Red rows: meals dropped while headcount & OT did not decrease',
+    mcQuickNoDrop: 'No sites with meal drop',
+    mcQuickAlertCountSuffix: 'sites at warning/critical level',
+    mcQuickOverOtSuffix: 'sites over OT plan',
   },
 
   ko: {
     // App & Sidebar
     appTitle: 'Mealcount',
-    appSubtitle: '일간 식수 모니터링',
+    appSubtitle: '식수·인원·OT 관리',
     loadingSystem: '시스템 불러오는 중...',
-    navDashboard1: '대시보드 1: 식수 경보 현황',
-    navDashboard2: '대시보드 2: 식수 및 매출 현황',
+    navDashboard1: 'Mealcount 대시보드',
+    navDashboard2: '월간 OT 예측 & 효율',
     navMeals: 'D-1 실적 (식수 & 매출)',
     navStandards: '계획 및 전년 실적',
     navReports: '엑셀 보고서 & 이메일',
     navAlerts: 'Zalo / Kakao 경보',
     navOrg: '조직 구조 (SM/AM)',
     navUsers: '계정 및 권한 관리',
-    allBlocksScope: '전체 운영팀',
+    allBlocksScope: '전체 운영그룹',
     logout: '로그아웃',
     collapseSidebar: '사이드바 접기',
     expandSidebar: '사이드바 펼치기',
@@ -454,6 +628,93 @@ const DICT = {
     d2SecBlock: '운영팀 (FS)',
     d2SecIndustry: '업종별',
     d2Footnote: '※ 사업장별 세부 내역은 엑셀 보고서 또는 D-1 실적 메뉴를 참조하세요. 상단 식수/매출 카드를 클릭하면 표가 즉시 전환됩니다.',
+
+    // Mealcount HR / OT / Efficiency (New Screens 1 & 2)
+    mcAllCompany: '법인 전체',
+    mcPeriodDay: '일간',
+    mcPeriodWeek: '주간',
+    mcPeriodMonth: '월간',
+    mcGroupLabel: '그룹',
+    mcBlockLabel: '운영그룹',
+    mcIndustryLabel: '업종',
+    mcAll: '전체',
+    mcThresholdLabel: '기준 %',
+    mcDemoBanner: '공용 인원/OT 데이터가 샘플이거나 미완료 상태입니다. 엑셀 파일을 업로드해 주세요',
+    mcUploadExcel: '엑셀 업로드',
+    mcDownloadTemplate: '양식 다운로드',
+    mcDownloadReport: '엑셀 보고서 다운로드',
+    mcUploadTitle: '인원·OT 시간·월간 OT 계획 엑셀 업로드',
+    mcUploadDesc: '.xlsx 3개 시트 지원: Master(Site, Group, FS, Industry, SM, AM), Daily(Date, Site, Meals, Staff, OT), OT_Plan(Site, Plan_OT). (VD)로 시작하는 예시 행은 건너뜁니다.',
+    mcUploadSelectFile: '엑셀 파일 선택 (.xlsx)',
+    mcUploadMonth: 'Plan 적용 월',
+    mcUploading: '업로드 중...',
+    mcUploadSubmit: '데이터 반영',
+
+    // Screen 1
+    mcS1Title: '1. 전기 대비 식수, 인력, OT추이',
+    mcMealsInDay: '당일 식수',
+    mcMealsAvgWeekday: '평일 평균 식수',
+    mcStaffAvgWeekday: '평일평균 근무 인력',
+    mcOtHours: 'OT 시간',
+    mcMeals: '식수',
+    mcStaff: '근무 인력',
+    mcEfficiency: '인당커버 식수',
+    mcEfficiencyPerPerson: '인당커버 식수',
+    mcS2Title: '2. 최근 30일 추이',
+    mcS2TitleWeek: '2. 주별 추이',
+    mcS2TitleMonth: '2. 월별 추이',
+    mcPartialPeriodNote: '미완결 기간',
+    mcS3Title: '3. 운영그룹별 현황',
+    mcScope: '구분',
+    mcMealDelta: 'Δ 식수',
+    mcS4Title: '4. 운영그룹별 추이',
+    mcS5Title: '5. 업종별 추이',
+    mcS6Title: '6. 사업장별 상세 현황 및 경보 수준 (심각도순 정렬)',
+    mcTotalOtHours: '총 OT 시간',
+    mcAlertCol: '경보',
+    mcDiagnosisCol: '판단',
+    mcDiagNoMealDrop: '식수 감소 없음',
+    mcDiagCheckProd: '식수 감소에도 근무 인력·OT 미감소: 생산성 점검 필요',
+    mcDiagOtDownStaffFlat: 'OT 감소, 근무 인력 변동 없음',
+    mcDiagStaffDownOtFlat: '근무 인력 감소, OT 변동 없음',
+    mcDiagSyncDrop: '근무 인력 및 OT 동반 감소',
+
+    // Screen 2
+    mcOtActualPrev: 'OT 실적',
+    mcOtPlanCurr: 'OT계획',
+    mcOtForecastCurr: 'OT 예상',
+    mcHoursUnit: '시간',
+    mcAccumulatedPrefix: '누계',
+    mcDaysUnit: '일',
+    mcDiffVsPlan: '계획 대비',
+    mcDiffVsPlanShort: '계획 대비',
+    mcDiffVsPrev: '실적 대비',
+    mcDiffVsPrevShort: '대비',
+    mcEffUnit: '식/인/일',
+    mcVsPrevPrefix: '대비',
+    mcS2M6Title: '6. 월별 인력, OT, 인당커버 식수 추이',
+    mcS2M7Title: '7. 법인 전체 및 운영그룹별 OT 및 인당커버 식수 추세',
+    mcS2M8Title: '8. 사업장별 OT·인당커버 식수 상세 (계획 초과 사업장 우선 정렬, 스크롤하여 확인)',
+    mcColActual: '실적',
+    mcColPlan: '계획',
+    mcColForecast: '예상',
+    mcQuickConfirm: '빠른 확인',
+    mcViewOverSites: '초과 확인',
+    mcViewSites: '사업장 보기',
+    mcOtTrendMonthly: 'OT 추이 (월별)',
+    mcStaffTrendMonthly: '근무 인력 추이 (월별)',
+    mcOtWithinPlan: '계획 내',
+    mcOtOverPlan: '계획 초과',
+    mcOtCriticalOver: '심각 초과',
+    mcFormulaFootnote: 'OT dự tính = OT lũy kế từ đầu tháng + (TB OT ngày thường × số ngày thường còn lại) + (TB OT thứ 7 × số thứ 7 còn lại) + (TB OT chủ nhật × số chủ nhật còn lại). Hiệu suất = suất ăn TB ngày thường / nhân sự TB ngày thường trong tháng (tháng hiện tại tính đến ngày tham chiếu). Trạng thái: dự tính vượt kế hoạch dưới 10% là Vượt kế hoạch, trên 10% là Vượt nghiêm trọng. Kế hoạch OT trong bản mẫu là số giả lập, nạp file plan (Site, Value) để dùng số thật.',
+    mcFilterByBlockActive: '운영그룹 필터:',
+    mcClearBlockFilter: '전체 운영그룹 보기',
+    mcTabMeals: '식수',
+    mcTabHrOt: '인력 & OT',
+    mcQuickRedNote: '적색: 식수 감소, 인력·OT 유지',
+    mcQuickNoDrop: '식수 감소 사업장 없음',
+    mcQuickAlertCountSuffix: '개소 경고/심각',
+    mcQuickOverOtSuffix: '개소 OT 계획 초과',
   },
 };
 
@@ -573,8 +834,38 @@ export function I18nProvider({ children }) {
     return s;
   };
 
+  const formatMonthLabel = (label) => {
+    if (!label) return '';
+    if (lang === 'ko') {
+      return String(label).replace(/^(?:Th|T)(\d+)(\*?)$/, '$1월$2');
+    }
+    return label;
+  };
+
+  const formatTrendLabel = (label, periodKind = 'day') => {
+    if (!label) return '';
+    if (lang === 'ko' && periodKind === 'month') {
+      return String(label).replace(/^(?:Th|T)(\d+)(\*?)$/, '$1월$2');
+    }
+    // Week labels (T1, T2, ...) stay unchanged per Rule 9.2
+    return label;
+  };
+
   return (
-    <I18nContext.Provider value={{ lang, setLang, t, tScope, tIndustry, tDow, tRole, formatPeriodOption }}>
+    <I18nContext.Provider
+      value={{
+        lang,
+        setLang,
+        t,
+        tScope,
+        tIndustry,
+        tDow,
+        tRole,
+        formatPeriodOption,
+        formatMonthLabel,
+        formatTrendLabel,
+      }}
+    >
       {children}
     </I18nContext.Provider>
   );
@@ -678,6 +969,40 @@ export function LanguageSwitcher({ compact = false, dark = false }) {
           >
             <Flag className="w-5 h-3.5 rounded-[2px] shadow-2xs shrink-0" />
             {!compact && <span>{label}</span>}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+/** Compact segmented VN | KR switcher for Row 1 header */
+export function HeaderLangSwitch({ langs = ['vi', 'ko'] }) {
+  const { lang, setLang } = useI18n();
+  const options = LANG_OPTIONS.filter((o) => langs.includes(o.code));
+
+  return (
+    <div
+      className="inline-flex rounded-[4px] border border-[#3b5bdb] overflow-hidden shrink-0"
+      role="group"
+      aria-label="Language switcher"
+    >
+      {options.map(({ code, label, title, Flag }) => {
+        const active = lang === code;
+        return (
+          <button
+            key={code}
+            type="button"
+            onClick={() => setLang(code)}
+            title={title}
+            className={`inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-bold transition cursor-pointer ${
+              active
+                ? 'bg-[#3b5bdb] text-white'
+                : 'bg-white text-[#3b5bdb] hover:bg-blue-50'
+            }`}
+          >
+            <Flag className="w-3.5 h-2.5 rounded-[1px] shrink-0" />
+            <span>{label}</span>
           </button>
         );
       })}

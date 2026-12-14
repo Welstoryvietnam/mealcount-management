@@ -4,7 +4,7 @@ import { useAuth } from '../context/AuthContext';
 import { useI18n, LanguageSwitcher } from '../context/I18nContext';
 
 const DEMO_ACCOUNTS = [
-  { label: 'Admin (Toàn quyền)', username: 'admin', pass: 'Admin@123', badge: 'bg-indigo-100 text-indigo-700' },
+  { label: 'Admin (admin / mealcount2026)', username: 'admin', pass: 'mealcount2026', badge: 'bg-indigo-100 text-indigo-700' },
   { label: 'SM FS1 (Kim Eun Joo)', username: 'sm.fs1', pass: 'Manager@123', badge: 'bg-teal-100 text-teal-700' },
   { label: 'SM FS2 (Lee Sung Jin)', username: 'sm.fs2', pass: 'Manager@123', badge: 'bg-emerald-100 text-emerald-700' },
   { label: 'AM HCM (Phạm Hồng Đức)', username: 'am.duc', pass: 'Staff@123', badge: 'bg-amber-100 text-amber-700' },
@@ -109,7 +109,7 @@ export default function LoginPage() {
               disabled={submitting}
               className="w-full py-2.5 px-4 bg-blue-700 hover:bg-blue-800 disabled:opacity-50 text-white font-semibold rounded-lg transition text-sm cursor-pointer"
             >
-              {submitting ? 'Đang đăng nhập...' : 'Đăng nhập'}
+              {submitting ? t('loggingIn') : t('loginBtn')}
             </button>
           </form>
 

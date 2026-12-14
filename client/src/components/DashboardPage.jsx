@@ -1,647 +1,634 @@
-import React, { useState, useEffect, useCallback } from 'react';
-import { Calendar, RefreshCw, ChevronDown, ChevronRight, Columns2, Utensils, DollarSign } from 'lucide-react';
+import React, { useEffect, useState, useMemo, useCallback, useRef } from 'react';
+import {
+  ResponsiveContainer,
+  LineChart,
+  Line,
+  XAxis,
+  YAxis,
+  CartesianGrid,
+  Tooltip,
+  Legend,
+} from 'recharts';
+import { Search, ArrowDownRight, AlertCircle, X } from 'lucide-react';
 import { apiFetch } from '../api';
 import { useI18n } from '../context/I18nContext';
+import HrOtFilterBar from './HrOtFilterBar';
 
-function fmtNumber(raw, divisor, decimals) {
-  const val = (Number(raw) || 0) / divisor;
-  if (Math.abs(val) < (decimals > 0 ? 0.05 : 0.5)) {
-    return decimals > 0 ? (0).toFixed(decimals) : '0';
-  }
-  return val.toLocaleString('en-US', {
-    minimumFractionDigits: decimals,
-    maximumFractionDigits: decimals,
+function fmtInt(v) {
+  return new Intl.NumberFormat('vi-VN').format(Math.round(Number(v) || 0));
+}
+
+function fmtSignedInt(v) {
+  const n = Math.round(Number(v) || 0);
+  return n > 0 ? `+${fmtInt(n)}` : fmtInt(n);
+}
+
+function fmtDec(v, digits = 1) {
+  return Number(v || 0).toFixed(digits);
+}
+
+function fmtPct(v) {
+  const n = Number(v) || 0;
+  return `${n > 0 ? '+' : ''}${n.toFixed(1)}%`;
+}
+
+function MonthlySparkline({ points = [], color = '#2563eb' }) {
+  if (!points || points.length < 2) return <span className="text-slate-300">-</span>;
+  const vals = points.map((p) => Number(p.value) || 0);
+  const min = Math.min(...vals);
+  const max = Math.max(...vals);
+  const range = max - min || 1;
+  const w = 78;
+  const h = 24;
+  const pad = 3;
+  const coords = vals.map((v, i) => {
+    const x = pad + (i / (vals.length - 1)) * (w - pad * 2);
+    const y = h - pad - ((v - min) / range) * (h - pad * 2);
+    return `${x.toFixed(1)},${y.toFixed(1)}`;
   });
-}
-
-function fmtHeroNumber(raw, divisor) {
-  const val = Math.round((Number(raw) || 0) / divisor);
-  return val.toLocaleString('en-US');
-}
-
-function DiffCell({ raw, divisor, decimals, bold = false, extraClass = '' }) {
-  const val = (Number(raw) || 0) / divisor;
-  const negThreshold = decimals > 0 ? -0.05 : -0.5;
-  const isNeg = val < negThreshold;
-  const absStr = Math.abs(val).toLocaleString('en-US', {
-    minimumFractionDigits: decimals,
-    maximumFractionDigits: decimals,
-  });
-
-  if (isNeg) {
-    return (
-      <td
-        className={`px-2 py-1.5 text-right tabular-nums text-[#dc2626] whitespace-nowrap ${
-          bold ? 'font-bold' : 'font-semibold'
-        } ${extraClass}`}
-      >
-        ▲{absStr}
-      </td>
-    );
-  }
-  const zeroStr = decimals > 0 ? (0).toFixed(decimals) : '0';
-  const display = Math.abs(val) < Math.abs(negThreshold) ? zeroStr : absStr;
+  const lastCoord = coords[coords.length - 1].split(',');
   return (
-    <td
-      className={`px-2 py-1.5 text-right tabular-nums text-slate-800 whitespace-nowrap ${
-        bold ? 'font-bold' : ''
-      } ${extraClass}`}
-    >
-      {display}
-    </td>
-  );
-}
-
-function MealHeaderIllustration() {
-  return (
-    <svg viewBox="0 0 88 72" className="w-14 h-12 shrink-0" aria-hidden="true">
-      <circle cx="58" cy="28" r="21" fill="#f96332" opacity="0.92" />
-      <rect x="46" y="18" width="18" height="4" rx="2" fill="#fff" opacity="0.9" />
-      <rect x="46" y="25" width="24" height="4" rx="2" fill="#fff" opacity="0.75" />
-      <rect x="46" y="32" width="14" height="4" rx="2" fill="#fff" opacity="0.6" />
-      <circle cx="17" cy="20" r="8" fill="#fbbf24" stroke="#334155" strokeWidth="1.6" />
-      <path d="M14 28h6M15 31h4" stroke="#334155" strokeWidth="1.6" strokeLinecap="round" />
-      <circle cx="33" cy="36" r="6" fill="#fff" stroke="#334155" strokeWidth="1.8" />
-      <path d="M22 60c0-8 5-13 11-13s11 5 11 13" fill="#cbd5e1" stroke="#334155" strokeWidth="1.8" />
-      <line x1="8" y1="60" x2="78" y2="60" stroke="#475569" strokeWidth="2" strokeLinecap="round" />
-      <rect x="52" y="54" width="18" height="6" rx="1.5" fill="#94a3b8" stroke="#334155" strokeWidth="1.4" />
-    </svg>
-  );
-}
-
-function RevenueHeaderIllustration() {
-  return (
-    <svg viewBox="0 0 88 72" className="w-14 h-12 shrink-0" aria-hidden="true">
-      <circle cx="58" cy="28" r="21" fill="#f96332" opacity="0.92" />
-      <rect x="47" y="32" width="5" height="10" rx="1.5" fill="#fff" opacity="0.75" />
-      <rect x="55" y="26" width="5" height="16" rx="1.5" fill="#fff" opacity="0.88" />
-      <rect x="63" y="19" width="5" height="23" rx="1.5" fill="#fff" />
-      <circle cx="17" cy="20" r="8" fill="#fbbf24" stroke="#334155" strokeWidth="1.6" />
-      <text x="17" y="24" textAnchor="middle" fontSize="10" fontWeight="800" fill="#334155">₫</text>
-      <circle cx="33" cy="36" r="6" fill="#fff" stroke="#334155" strokeWidth="1.8" />
-      <path d="M22 60c0-8 5-13 11-13s11 5 11 13" fill="#cbd5e1" stroke="#334155" strokeWidth="1.8" />
-      <line x1="8" y1="60" x2="78" y2="60" stroke="#475569" strokeWidth="2" strokeLinecap="round" />
-      <rect x="52" y="54" width="18" height="6" rx="1.5" fill="#94a3b8" stroke="#334155" strokeWidth="1.4" />
-    </svg>
-  );
-}
-
-function HeroSummaryCard({
-  title,
-  unitLabel,
-  panelData,
-  dateInfo,
-  divisor,
-  decimals,
-  kind = 'meal',
-  active = false,
-  onSelect,
-}) {
-  const { t } = useI18n();
-  const { summary, totalRow } = panelData;
-  const dayDiffScaled = (Number(totalRow.dayDiffPlan) || 0) / divisor;
-  const negThr = decimals > 0 ? -0.05 : -0.5;
-  const posThr = Math.abs(negThr);
-  const diffAbsStr = Math.abs(dayDiffScaled).toLocaleString('en-US', {
-    minimumFractionDigits: decimals,
-    maximumFractionDigits: decimals,
-  });
-  const isDayNeg = dayDiffScaled < negThr;
-  const isDayPos = dayDiffScaled > posThr;
-  const compClamped = Math.max(0, Math.min(100, Number(summary.completionPct) || 0));
-
-  return (
-    <div
-      onClick={onSelect}
-      className={`bg-[#eef5e9] rounded-2xl p-3.5 sm:p-4 flex flex-col gap-2.5 transition cursor-pointer ${
-        active
-          ? 'border-2 border-blue-500 shadow-md ring-2 ring-blue-100'
-          : 'border border-[#d2e3c6] shadow-xs hover:border-blue-300'
-      }`}
-    >
-      <div className="flex items-center gap-2.5">
-        {kind === 'meal' ? <MealHeaderIllustration /> : <RevenueHeaderIllustration />}
-        <div className="flex-1 min-w-0">
-          <div className="flex items-center gap-1.5">
-            <span className="text-xl leading-none font-black text-[#f96332] select-none">&ldquo;</span>
-            <span className="text-[10.5px] font-bold uppercase tracking-wider text-slate-500">
-              {kind === 'meal' ? t('d2MealBannerSub') : t('d2RevBannerSub')}
-            </span>
-          </div>
-          <h2 className="text-xs sm:text-sm font-extrabold tracking-tight text-slate-900 uppercase leading-snug truncate">
-            {title}
-          </h2>
-        </div>
-      </div>
-
-      <div className="grid grid-cols-1 sm:grid-cols-[1fr_1.18fr] gap-2.5 items-stretch">
-        <div className="bg-gradient-to-br from-[#fcb94d] to-[#f4a530] rounded-[20px] px-4 py-3 flex flex-col items-center justify-center gap-1 shadow-xs">
-          <span className="text-[10px] font-bold uppercase tracking-wider text-white/90">
-            {t('d2ActualDay')} {dateInfo.dNum}/{dateInfo.mNum}
-          </span>
-          <div className="flex items-baseline justify-center gap-1.5">
-            <span className="text-3xl sm:text-[42px] leading-none font-black text-white tracking-tight tabular-nums drop-shadow-xs">
-              {fmtHeroNumber(summary.dayActual, divisor)}
-            </span>
-            <span className="text-sm sm:text-base font-extrabold text-white/95 whitespace-nowrap">
-              {unitLabel}
-            </span>
-          </div>
-          <span
-            className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold tabular-nums shadow-xs ${
-              isDayNeg
-                ? 'bg-white/95 text-[#dc2626]'
-                : isDayPos
-                ? 'bg-white/95 text-emerald-700'
-                : 'bg-white/90 text-slate-700'
-            }`}
-          >
-            {isDayNeg
-              ? `▲ ${diffAbsStr} ${t('d2VsPlan')}`
-              : isDayPos
-              ? `+${diffAbsStr} ${t('d2VsPlan')}`
-              : t('d2PlanMetDay')}
-          </span>
-        </div>
-
-        <div className="bg-white/85 border-2 border-[#b197fc] rounded-[20px] px-4 py-2.5 flex flex-col justify-center gap-1.5">
-          <div className="grid grid-cols-[118px_1fr] items-baseline gap-2">
-            <span className="text-xs font-bold text-slate-700">{t('d2Mtd')}</span>
-            <div className="text-right tabular-nums whitespace-nowrap">
-              <span className="text-base font-black text-slate-900">
-                {fmtHeroNumber(summary.mtdActual, divisor)}
-              </span>{' '}
-              <span className="text-[11px] font-bold text-slate-600">{unitLabel}</span>
-            </div>
-          </div>
-
-          <div className="space-y-1">
-            <div className="grid grid-cols-[118px_1fr] items-baseline gap-2">
-              <span className="text-xs font-bold text-slate-700">{t('d2Completion')}</span>
-              <span
-                className={`text-right text-base font-black tabular-nums ${
-                  summary.completionPct >= 100 ? 'text-emerald-600' : 'text-[#dc2626]'
-                }`}
-              >
-                {summary.completionPct.toFixed(1)} %
-              </span>
-            </div>
-            <div className="w-full h-1.5 rounded-full bg-slate-200/80 overflow-hidden">
-              <div
-                className={`h-full rounded-full transition-all ${
-                  summary.completionPct >= 100 ? 'bg-emerald-500' : 'bg-amber-500'
-                }`}
-                style={{ width: `${compClamped}%` }}
-              />
-            </div>
-          </div>
-
-          <div className="grid grid-cols-[118px_1fr] items-center gap-2">
-            <span className="text-xs font-bold text-slate-700">{t('d2Yoy')}</span>
-            <div className="text-right">
-              <span
-                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-black tabular-nums ${
-                  summary.yoyPct >= 100
-                    ? 'bg-emerald-100/90 text-emerald-700'
-                    : 'bg-rose-100/90 text-[#dc2626]'
-                }`}
-              >
-                <span>{summary.yoyPct >= 100 ? '▲' : '▼'}</span>
-                <span>{summary.yoyPct.toFixed(1)} %</span>
-              </span>
-            </div>
-          </div>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-function UnifiedStatusTable({
-  panelData,
-  dateInfo,
-  unitLabel,
-  divisor,
-  decimals,
-  compact = false,
-  openSections,
-  onToggleSection,
-}) {
-  const { t, tIndustry } = useI18n();
-  const { totalRow, groupRows, blockRows, industryRows } = panelData;
-  const { dNum, mNum, dowLabel, sameDowShortDate } = dateInfo;
-  const shortDate = `${dNum}/${mNum}`;
-
-  const sections = [
-    { key: 'group', title: `${t('d2SecGroup')} (${groupRows.length})`, rows: groupRows, alignLeft: false },
-    { key: 'block', title: `${t('d2SecBlock')} (${blockRows.length})`, rows: blockRows, alignLeft: false },
-    { key: 'industry', title: `${t('d2SecIndustry')} (${industryRows.length})`, rows: industryRows, alignLeft: true },
-  ];
-
-  const renderDataRow = (r, keyPrefix, isTotal = false, alignLeft = false) => (
-    <tr
-      key={`${keyPrefix}-${r.label}`}
-      className={
-        isTotal
-          ? 'bg-[#e6ecf5] font-bold border-y-2 border-slate-300'
-          : 'border-b border-slate-200/75 hover:bg-amber-50/40 transition-colors'
-      }
-    >
-      <td
-        className={`px-2.5 py-1.5 whitespace-nowrap text-slate-900 ${
-          isTotal
-            ? 'text-left font-extrabold uppercase tracking-tight'
-            : alignLeft
-            ? 'text-left pl-5 font-medium text-slate-800'
-            : 'text-left pl-5 font-semibold text-slate-800'
-        }`}
-      >
-        {isTotal ? t('d2CompanyTotal') : keyPrefix === 'industry' ? tIndustry(r.label) : r.label}
-      </td>
-      <td className="px-2 py-1.5 text-right tabular-nums text-slate-900 font-semibold whitespace-nowrap">
-        {fmtNumber(r.dayActual, divisor, decimals)}
-      </td>
-      <td className="px-2 py-1.5 text-right tabular-nums text-slate-600 whitespace-nowrap">
-        {fmtNumber(r.dayPlan, divisor, decimals)}
-      </td>
-      <DiffCell raw={r.dayDiffPlan} divisor={divisor} decimals={decimals} bold={isTotal} />
-      <td className="px-2 py-1.5 text-right tabular-nums text-slate-600 whitespace-nowrap">
-        {fmtNumber(r.dayLy, divisor, decimals)}
-      </td>
-      <DiffCell raw={r.dayDiffLy} divisor={divisor} decimals={decimals} bold={isTotal} />
-      <td className="px-2 py-1.5 text-right tabular-nums text-slate-800 whitespace-nowrap bg-[#eff6ff]/70 border-l border-sky-200">
-        {fmtNumber(r.dayLySameDow, divisor, decimals)}
-      </td>
-      <DiffCell
-        raw={r.dayDiffLySameDow}
-        divisor={divisor}
-        decimals={decimals}
-        bold={isTotal}
-        extraClass="bg-[#eff6ff]/70"
+    <svg width={w} height={h} className="inline-block overflow-visible">
+      <polyline
+        fill="none"
+        stroke={color}
+        strokeWidth="1.8"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        points={coords.join(' ')}
       />
-      <td className="px-2 py-1.5 text-right tabular-nums text-slate-900 font-semibold whitespace-nowrap bg-[#f7f5ff]/70 border-l border-purple-200">
-        {fmtNumber(r.mtdActual, divisor, decimals)}
-      </td>
-      <td className="px-2 py-1.5 text-right tabular-nums text-slate-600 whitespace-nowrap bg-[#f7f5ff]/70">
-        {fmtNumber(r.mtdPlan, divisor, decimals)}
-      </td>
-      <DiffCell raw={r.mtdDiffPlan} divisor={divisor} decimals={decimals} bold={isTotal} extraClass="bg-[#f7f5ff]/70" />
-      <td className="px-2 py-1.5 text-right tabular-nums text-slate-600 whitespace-nowrap bg-[#f7f5ff]/70">
-        {fmtNumber(r.mtdLy, divisor, decimals)}
-      </td>
-      <DiffCell raw={r.mtdDiffLy} divisor={divisor} decimals={decimals} bold={isTotal} extraClass="bg-[#f7f5ff]/70" />
-    </tr>
+      <circle cx={lastCoord[0]} cy={lastCoord[1]} r="2.5" fill={color} />
+    </svg>
   );
+}
 
+function MonthlyTrendTooltip({ active, payload, t }) {
+  if (!active || !payload || !payload.length) return null;
+  const pt = payload[0]?.payload;
+  if (!pt) return null;
   return (
-    <div className="overflow-x-auto">
-      <table className={`w-full border-collapse leading-snug ${compact ? 'text-[11px]' : 'text-xs sm:text-[12.5px]'}`}>
-        <thead className="sticky top-0 z-10">
-          <tr>
-            <th
-              rowSpan={2}
-              className="px-3 py-2 text-left font-extrabold text-slate-800 bg-[#edf2ec] border border-slate-300/80 min-w-[165px]"
-            >
-              {t('d2ColCategory')} <span className="font-normal text-[10.5px] text-slate-500">({unitLabel})</span>
-            </th>
-            <th
-              colSpan={7}
-              className="px-2 py-1.5 text-center font-extrabold text-slate-900 bg-[#f6c465] border border-amber-400/70"
-            >
-              {t('d2GroupToday')} ({dowLabel} — {shortDate})
-            </th>
-            <th
-              colSpan={5}
-              className="px-2 py-1.5 text-center font-extrabold text-slate-900 bg-[#b9a7f8] border border-purple-400/70"
-            >
-              {t('d2GroupMtd')} (01/{mNum} ~ {shortDate})
-            </th>
-          </tr>
-          <tr className="text-[10.5px] font-bold text-slate-800">
-            <th className="px-1.5 py-1.5 text-center bg-[#f9d792] border border-amber-300/80 whitespace-nowrap">
-              {t('d2ColThisYear')} ({shortDate})
-            </th>
-            <th className="px-1.5 py-1.5 text-center bg-[#f9d792] border border-amber-300/80 whitespace-nowrap">
-              {t('d2ColPlan')}
-            </th>
-            <th className="px-1.5 py-1.5 text-center bg-[#f9d792] border border-amber-300/80 whitespace-nowrap">
-              {t('d2ColVsPlan')}
-            </th>
-            <th className="px-1.5 py-1.5 text-center bg-[#f9d792] border border-amber-300/80 whitespace-nowrap">
-              {t('d2ColLastYear')} ({shortDate})
-            </th>
-            <th className="px-1.5 py-1.5 text-center bg-[#f9d792] border border-amber-300/80 whitespace-nowrap">
-              {t('d2ColVsLy')}
-            </th>
-            <th className="px-1.5 py-1.5 text-center bg-[#cfe8ff] border border-sky-300/80 whitespace-nowrap">
-              {t('d2ColSameDowLy')} ({sameDowShortDate || shortDate})
-            </th>
-            <th className="px-1.5 py-1.5 text-center bg-[#cfe8ff] border border-sky-300/80 whitespace-nowrap">
-              {t('d2ColVsSameDow')}
-            </th>
-            <th className="px-1.5 py-1.5 text-center bg-[#d5c8fb] border border-purple-300/80 whitespace-nowrap">
-              {t('d2ColThisYear')}
-            </th>
-            <th className="px-1.5 py-1.5 text-center bg-[#d5c8fb] border border-purple-300/80 whitespace-nowrap">
-              {t('d2ColPlan')}
-            </th>
-            <th className="px-1.5 py-1.5 text-center bg-[#d5c8fb] border border-purple-300/80 whitespace-nowrap">
-              {t('d2ColVsPlan')}
-            </th>
-            <th className="px-1.5 py-1.5 text-center bg-[#d5c8fb] border border-purple-300/80 whitespace-nowrap">
-              {t('d2ColLastYear')}
-            </th>
-            <th className="px-1.5 py-1.5 text-center bg-[#d5c8fb] border border-purple-300/80 whitespace-nowrap">
-              {t('d2ColVsLy')}
-            </th>
-          </tr>
-        </thead>
-        <tbody>
-          {renderDataRow(totalRow, 'total', true, false)}
-          {sections.map((sec) => {
-            const isOpen = openSections[sec.key];
-            return (
-              <React.Fragment key={sec.key}>
-                <tr
-                  onClick={() => onToggleSection(sec.key)}
-                  className="bg-slate-100/90 hover:bg-slate-200/70 border-y border-slate-200 cursor-pointer select-none"
-                >
-                  <td colSpan={13} className="px-2.5 py-1.5 text-[11px] font-extrabold text-slate-700 tracking-wide">
-                    <span className="inline-flex items-center gap-1.5">
-                      {isOpen ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
-                      {sec.title}
-                    </span>
-                  </td>
-                </tr>
-                {isOpen && sec.rows.map((r) => renderDataRow(r, sec.key, false, sec.alignLeft))}
-              </React.Fragment>
-            );
-          })}
-        </tbody>
-      </table>
+    <div className="bg-white/95 backdrop-blur-xs border border-slate-200 rounded-lg shadow-lg p-2.5 text-xs min-w-[175px]">
+      <div className="font-bold text-slate-900 mb-1.5 border-b border-slate-100 pb-1">
+        {pt.label} {pt.isForecast ? `(${t('mcColForecast')})` : ''}
+      </div>
+      <div className="space-y-1">
+        <div className="flex items-center justify-between gap-3">
+          <span className="flex items-center gap-1.5 text-slate-600">
+            <span className="w-2 h-2 rounded-full bg-amber-500" />
+            {t('mcOtHours')}:
+          </span>
+          <span className="font-bold text-slate-900 tabular-nums">
+            {fmtInt(pt.otHours)} {t('mcHoursUnit')}
+          </span>
+        </div>
+        <div className="flex items-center justify-between gap-3">
+          <span className="flex items-center gap-1.5 text-slate-600">
+            <span className="w-2 h-2 rounded-full bg-emerald-600" />
+            {t('mcStaff')}:
+          </span>
+          <span className="font-bold text-slate-900 tabular-nums">{fmtInt(pt.headcount)}</span>
+        </div>
+        <div className="flex items-center justify-between gap-3">
+          <span className="flex items-center gap-1.5 text-slate-600">
+            <span className="w-2 h-2 rounded-full bg-violet-600" />
+            {t('mcEfficiencyPerPerson')}:
+          </span>
+          <span className="font-bold text-slate-900 tabular-nums">{fmtDec(pt.efficiency, 1)}</span>
+        </div>
+      </div>
     </div>
   );
 }
 
 export default function DashboardPage() {
-  const { lang, t, tDow } = useI18n();
-  const [date, setDate] = useState('');
-  const [viewMode, setViewMode] = useState('meals');
-  const [openSections, setOpenSections] = useState({ group: true, block: true, industry: true });
+  const { t } = useI18n();
+
+  const [refDate, setRefDate] = useState('');
+  const [groupAb, setGroupAb] = useState('ALL');
+  const [block, setBlock] = useState('ALL');
+  const [industry, setIndustry] = useState('ALL');
+  const [table8BlockFilter, setTable8BlockFilter] = useState('ALL');
+  const [siteSearch, setSiteSearch] = useState('');
+
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
-  const loadData = useCallback(async (targetDate) => {
+  const table8Ref = useRef(null);
+
+  const fetchData = useCallback(async () => {
     setLoading(true);
     setError('');
     try {
-      const qs = targetDate ? `?date=${encodeURIComponent(targetDate)}` : '';
-      const res = await apiFetch(`/api/dashboard/exec-status${qs}`);
+      const params = new URLSearchParams();
+      if (refDate) params.set('refDate', refDate);
+      if (groupAb !== 'ALL') params.set('group_ab', groupAb);
+      if (block !== 'ALL') params.set('block', block);
+      if (industry !== 'ALL') params.set('industry', industry);
+
+      const res = await apiFetch(`/api/dashboard/ot-forecast?${params.toString()}`);
       setData(res);
-      if (!targetDate && res.date) {
-        setDate(res.date);
+      if (!refDate && res?.meta?.refDate) {
+        setRefDate(res.meta.refDate);
       }
     } catch (err) {
-      setError(err.message);
+      setError(err.message || 'Không thể tải dữ liệu dự tính OT');
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [refDate, groupAb, block, industry]);
 
   useEffect(() => {
-    loadData(date);
-  }, [date, loadData]);
+    fetchData();
+  }, [fetchData]);
 
-  const toggleSection = (key) => {
-    setOpenSections((prev) => ({ ...prev, [key]: !prev[key] }));
-  };
+  // Reset local Table 8 quick filter when top-level block filter changes
+  useEffect(() => {
+    setTable8BlockFilter('ALL');
+  }, [block]);
 
-  const activeDate = data?.date || date;
-  const dateInfo = (() => {
-    if (!activeDate) return { dNum: 1, mNum: 1, year: 2026, dowLabel: '', sameDowShortDate: '' };
-    const [y, m, d] = activeDate.split('-').map(Number);
-    const dt = new Date(`${activeDate}T00:00:00`);
-    let sameDowShortDate = '';
-    if (data?.sameDowLyDate) {
-      const [, lm, ld] = data.sameDowLyDate.split('-').map(Number);
-      sameDowShortDate = `${ld}/${lm}`;
+  function handleQuickConfirm(scopeKey) {
+    setTable8BlockFilter(scopeKey === 'ALL' ? 'ALL' : scopeKey);
+    if (table8Ref.current) {
+      table8Ref.current.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }
-    return {
-      dNum: d,
-      mNum: m,
-      year: y,
-      dowLabel: tDow(dt.getDay()),
-      sameDowShortDate,
-    };
-  })();
+  }
 
-  const mealTitle =
-    lang === 'ko'
-      ? `${dateInfo.year}년 ${dateInfo.mNum}월 ${dateInfo.dNum}일 식수 현황`
-      : lang === 'en'
-      ? `DAILY MEAL STATUS — ${dateInfo.dNum}/${dateInfo.mNum}/${dateInfo.year}`
-      : `THỰC TRẠNG SUẤT ĂN NGÀY ${dateInfo.dNum} THÁNG ${dateInfo.mNum} NĂM ${dateInfo.year}`;
+  const filteredSites = useMemo(() => {
+    if (!data?.sites) return [];
+    let list = data.sites;
+    if (table8BlockFilter !== 'ALL') {
+      list = list.filter((s) => s.blockLabel === table8BlockFilter);
+    }
+    const q = siteSearch.trim().toLowerCase();
+    if (!q) return list;
+    return list.filter(
+      (s) =>
+        s.location_name.toLowerCase().includes(q) ||
+        s.code_number.toLowerCase().includes(q) ||
+        s.sm_name.toLowerCase().includes(q) ||
+        s.am_name.toLowerCase().includes(q) ||
+        s.blockLabel.toLowerCase().includes(q)
+    );
+  }, [data, table8BlockFilter, siteSearch]);
 
-  const revTitle =
-    lang === 'ko'
-      ? `${dateInfo.year}년 ${dateInfo.mNum}월 ${dateInfo.dNum}일 매출 현황`
-      : lang === 'en'
-      ? `DAILY REVENUE STATUS — ${dateInfo.dNum}/${dateInfo.mNum}/${dateInfo.year}`
-      : `THỰC TRẠNG DOANH THU NGÀY ${dateInfo.dNum} THÁNG ${dateInfo.mNum} NĂM ${dateInfo.year}`;
+  function otStatusBadge(status) {
+    if (status === 'critical_over') {
+      return (
+        <span className="inline-flex px-2 py-0.5 rounded-full text-[11px] font-bold bg-red-100 text-red-700 border border-red-200 whitespace-nowrap">
+          {t('mcOtCriticalOver')}
+        </span>
+      );
+    }
+    if (status === 'over_plan') {
+      return (
+        <span className="inline-flex px-2 py-0.5 rounded-full text-[11px] font-bold bg-amber-100 text-amber-800 border border-amber-200 whitespace-nowrap">
+          {t('mcOtOverPlan')}
+        </span>
+      );
+    }
+    return (
+      <span className="inline-flex px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 whitespace-nowrap">
+        {t('mcOtWithinPlan')}
+      </span>
+    );
+  }
+
+  const kpis = data?.kpis;
+  const prevM = kpis?.prevMonthLabel || 'T-1';
+  const currM = kpis?.currMonthLabel || 'T';
 
   return (
-    <div className="space-y-4">
-      <div className="bg-white border border-slate-200 rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-3 shadow-xs">
-        <div>
-          <h1 className="text-lg font-bold text-slate-900">{t('d2Title')}</h1>
-          <p className="text-xs text-slate-500">{t('d2Subtitle')}</p>
-        </div>
-
-        <div className="flex items-center gap-2">
-          <div className="flex items-center gap-1.5 border border-slate-200 rounded-lg px-2.5 py-1.5 bg-slate-50">
-            <Calendar className="w-4 h-4 text-slate-500" />
-            <input
-              type="date"
-              value={date}
-              onChange={(e) => setDate(e.target.value)}
-              className="text-sm bg-transparent text-slate-800 outline-none"
-            />
-          </div>
-          <button
-            onClick={() => loadData(date)}
-            disabled={loading}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
-            {t('update')}
-          </button>
-        </div>
-      </div>
+    <div className="space-y-4 pb-8">
+      {/* Shared Top Bar & Filters */}
+      <HrOtFilterBar
+        mode="screen2"
+        refDate={refDate || data?.meta?.refDate || ''}
+        onRefDateChange={setRefDate}
+        groupAb={groupAb}
+        onGroupAbChange={setGroupAb}
+        block={block}
+        onBlockChange={setBlock}
+        industry={industry}
+        onIndustryChange={setIndustry}
+        filterOptions={data?.meta?.filterOptions}
+        isDemoData={Boolean(data?.meta?.isDemoData)}
+        loading={loading}
+        onRefresh={fetchData}
+        onImportSuccess={fetchData}
+      />
 
       {error && (
-        <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-sm">
-          {error}
+        <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-sm flex items-center gap-2">
+          <AlertCircle className="w-4 h-4 shrink-0" />
+          <span>{error}</span>
         </div>
       )}
 
-      {loading && !data && (
-        <div className="bg-white border border-slate-200 rounded-2xl p-12 text-center text-sm text-slate-500">
-          {t('d2Loading')}
+      {/* 7 KPI Cards */}
+      <section className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-7 gap-2.5">
+        {/* 1. OT thực tế T(m-1) */}
+        <div className="bg-white border border-slate-200 rounded-xl p-3 shadow-xs">
+          <div className="text-[11px] font-semibold text-slate-500">
+            {t('mcOtActualPrev')} {prevM}
+          </div>
+          <div className="mt-1 text-lg font-extrabold text-slate-900 tabular-nums">
+            {fmtInt(kpis?.prevActualOt)}
+          </div>
+          <div className="text-[11px] text-slate-400">{t('mcHoursUnit')}</div>
         </div>
-      )}
 
-      {data && (
-        <>
-          <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
-            <HeroSummaryCard
-              title={mealTitle}
-              unitLabel={t('d2MealUnit')}
-              panelData={data.meals}
-              dateInfo={dateInfo}
-              divisor={1000}
-              decimals={1}
-              kind="meal"
-              active={viewMode === 'meals'}
-              onSelect={() => setViewMode('meals')}
-            />
+        {/* 2. OT kế hoạch T(m) */}
+        <div className="bg-white border border-slate-200 rounded-xl p-3 shadow-xs">
+          <div className="text-[11px] font-semibold text-slate-500">
+            {t('mcOtPlanCurr')} {currM}
+          </div>
+          <div className="mt-1 text-lg font-extrabold text-slate-900 tabular-nums">
+            {fmtInt(kpis?.planOt)}
+          </div>
+          <div className="text-[11px] text-slate-400">{t('mcHoursUnit')}</div>
+        </div>
 
-            <HeroSummaryCard
-              title={revTitle}
-              unitLabel={t('d2RevUnit')}
-              panelData={data.revenue}
-              dateInfo={dateInfo}
-              divisor={1e6}
-              decimals={0}
-              kind="revenue"
-              active={viewMode === 'revenue'}
-              onSelect={() => setViewMode('revenue')}
-            />
+        {/* 3. OT dự tính T(m) */}
+        <div className="bg-blue-50/70 border border-blue-200 rounded-xl p-3 shadow-xs">
+          <div className="text-[11px] font-semibold text-blue-700">
+            {t('mcOtForecastCurr')} {currM}
+          </div>
+          <div className="mt-1 text-lg font-extrabold text-blue-900 tabular-nums">
+            {fmtInt(kpis?.forecastOt)}
+          </div>
+          <div className="text-[10px] text-blue-700 leading-tight">
+            {t('mcAccumulatedPrefix')} {fmtInt(kpis?.ytdOt)} {t('mcHoursUnit')}, {kpis?.elapsedDays || 0}/{kpis?.totalDays || 30} {t('mcDaysUnit')}
+          </div>
+        </div>
+
+        {/* 4. CL so với kế hoạch */}
+        <div className="bg-white border border-slate-200 rounded-xl p-3 shadow-xs">
+          <div className="text-[11px] font-semibold text-slate-500">{t('mcDiffVsPlan')}</div>
+          <div
+            className={`mt-1 text-lg font-extrabold tabular-nums ${
+              (kpis?.diffVsPlan || 0) > 0 ? 'text-red-600' : 'text-emerald-700'
+            }`}
+          >
+            {fmtSignedInt(kpis?.diffVsPlan)}
+          </div>
+          <div
+            className={`text-xs font-bold tabular-nums ${
+              (kpis?.diffVsPlanPct || 0) > 0 ? 'text-red-600' : 'text-emerald-700'
+            }`}
+          >
+            {fmtPct(kpis?.diffVsPlanPct)}
+          </div>
+        </div>
+
+        {/* 5. CL so với thực tế T(m-1) */}
+        <div className="bg-white border border-slate-200 rounded-xl p-3 shadow-xs">
+          <div className="text-[11px] font-semibold text-slate-500">
+            {t('mcDiffVsPrev')} {prevM}
+          </div>
+          <div
+            className={`mt-1 text-lg font-extrabold tabular-nums ${
+              (kpis?.diffVsPrev || 0) > 0 ? 'text-amber-700' : 'text-emerald-700'
+            }`}
+          >
+            {fmtSignedInt(kpis?.diffVsPrev)}
+          </div>
+          <div
+            className={`text-xs font-bold tabular-nums ${
+              (kpis?.diffVsPrevPct || 0) > 0 ? 'text-amber-700' : 'text-emerald-700'
+            }`}
+          >
+            {fmtPct(kpis?.diffVsPrevPct)}
+          </div>
+        </div>
+
+        {/* 6. Hiệu suất/người T(m-1) */}
+        <div className="bg-white border border-slate-200 rounded-xl p-3 shadow-xs">
+          <div className="text-[11px] font-semibold text-slate-500">
+            {t('mcEfficiencyPerPerson')} {prevM}
+          </div>
+          <div className="mt-1 text-lg font-extrabold text-slate-900 tabular-nums">
+            {fmtDec(kpis?.prevEfficiency, 1)}
+          </div>
+          <div className="text-[10px] text-slate-400">{t('mcEffUnit')}</div>
+        </div>
+
+        {/* 7. Hiệu suất/người T(m) */}
+        <div className="bg-white border border-slate-200 rounded-xl p-3 shadow-xs">
+          <div className="text-[11px] font-semibold text-slate-500">
+            {t('mcEfficiencyPerPerson')} {currM}
+          </div>
+          <div className="mt-1 text-lg font-extrabold text-slate-900 tabular-nums">
+            {fmtDec(kpis?.currEfficiency, 1)}
+          </div>
+          <div
+            className={`text-[11px] font-bold tabular-nums ${
+              (kpis?.effDiffPct || 0) < 0 ? 'text-red-600' : 'text-emerald-700'
+            }`}
+          >
+            {fmtPct(kpis?.effDiffPct)} {t('mcVsPrevPrefix')} {prevM}
+          </div>
+        </div>
+      </section>
+
+      {/* Mục 6: Xu hướng nhân sự, OT, hiệu suất theo tháng */}
+      <section className="bg-white border border-slate-200 rounded-xl p-4 shadow-xs">
+        <h2 className="text-sm font-bold text-slate-800 mb-3">{t('mcS2M6Title')}</h2>
+        <div className="h-[250px] w-full">
+          <ResponsiveContainer width="100%" height="100%">
+            <LineChart data={data?.monthlyTrend || []} margin={{ top: 8, right: 16, left: 4, bottom: 0 }}>
+              <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
+              <XAxis dataKey="label" tick={{ fontSize: 11, fill: '#64748b' }} />
+              <YAxis
+                yAxisId="left"
+                tick={{ fontSize: 11, fill: '#64748b' }}
+                width={58}
+                tickFormatter={(v) => fmtInt(v)}
+              />
+              <YAxis
+                yAxisId="right"
+                orientation="right"
+                tick={{ fontSize: 11, fill: '#7c3aed' }}
+                width={42}
+                domain={['auto', 'auto']}
+                tickFormatter={(v) => fmtDec(v, 1)}
+              />
+              <Tooltip content={<MonthlyTrendTooltip t={t} />} />
+              <Legend wrapperStyle={{ fontSize: 12 }} />
+              <Line
+                yAxisId="left"
+                type="monotone"
+                dataKey="otHours"
+                name={`${t('mcOtHours')} (${t('mcHoursUnit')})`}
+                stroke="#f59e0b"
+                strokeWidth={2.4}
+                dot={{ r: 3.5 }}
+              />
+              <Line
+                yAxisId="left"
+                type="monotone"
+                dataKey="headcount"
+                name={t('mcStaff')}
+                stroke="#059669"
+                strokeWidth={2.2}
+                dot={{ r: 3.5 }}
+              />
+              <Line
+                yAxisId="right"
+                type="monotone"
+                dataKey="efficiency"
+                name={t('mcEfficiencyPerPerson')}
+                stroke="#7c3aed"
+                strokeWidth={2.2}
+                strokeDasharray="4 2"
+                dot={{ r: 3.5 }}
+              />
+            </LineChart>
+          </ResponsiveContainer>
+        </div>
+      </section>
+
+      {/* Mục 7: Tổng hợp OT và hiệu suất theo toàn công ty và điều hành */}
+      <section className="bg-white border border-slate-200 rounded-xl shadow-xs overflow-hidden">
+        <div className="p-4 border-b border-slate-200">
+          <h2 className="text-sm font-bold text-slate-800">{t('mcS2M7Title')}</h2>
+        </div>
+        <div className="overflow-x-auto">
+          <table className="w-full text-xs border-collapse min-w-[980px]">
+            <thead className="bg-slate-100 text-slate-700">
+              <tr className="border-b border-slate-200">
+                <th rowSpan={2} className="py-2 px-3 text-left font-bold border-r border-slate-200">
+                  {t('mcScope')}
+                </th>
+                <th colSpan={5} className="py-1.5 px-2 text-center font-bold border-r border-slate-200 bg-amber-50/70 text-amber-900">
+                  {t('mcOtHours')}
+                </th>
+                <th colSpan={3} className="py-1.5 px-2 text-center font-bold border-r border-slate-200 bg-violet-50/70 text-violet-900">
+                  {t('mcEfficiencyPerPerson')}
+                </th>
+                <th rowSpan={2} className="py-2 px-2 text-center font-bold border-r border-slate-200 w-32">
+                  {t('d1ColStatus')}
+                </th>
+                <th rowSpan={2} className="py-2 px-3 text-center font-bold w-36">
+                  {t('mcQuickConfirm')}
+                </th>
+              </tr>
+              <tr className="border-b border-slate-300 text-[11px] bg-slate-50">
+                <th className="py-1 px-2 text-right font-semibold">{t('mcColActual')} {prevM}</th>
+                <th className="py-1 px-2 text-right font-semibold">{t('mcColPlan')} {currM}</th>
+                <th className="py-1 px-2 text-right font-semibold">{t('mcColForecast')} {currM}</th>
+                <th className="py-1 px-2 text-right font-semibold">{t('mcDiffVsPlanShort')}</th>
+                <th className="py-1 px-2 text-right font-semibold border-r border-slate-200">{t('mcDiffVsPrevShort')} {prevM}</th>
+                <th className="py-1 px-2 text-right font-semibold">{prevM}</th>
+                <th className="py-1 px-2 text-right font-semibold">{currM}</th>
+                <th className="py-1 px-2 text-right font-semibold border-r border-slate-200">{t('d1ColDiff')}</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {(data?.blockSummary || []).map((row) => {
+                const isAll = row.scopeKey === 'ALL';
+                const isSelected = table8BlockFilter === row.scopeKey;
+                return (
+                  <tr
+                    key={row.scopeKey}
+                    className={`hover:bg-blue-50/40 transition ${isAll ? 'bg-slate-50/80 font-bold' : ''} ${
+                      isSelected ? 'bg-blue-50/70' : ''
+                    }`}
+                  >
+                    <td className="py-2 px-3 font-bold text-slate-900 border-r border-slate-100">
+                      {isAll ? t('mcAllCompany') : row.scopeLabel}
+                    </td>
+                    <td className="py-2 px-2 text-right tabular-nums text-slate-700">{fmtInt(row.prevActualOt)}</td>
+                    <td className="py-2 px-2 text-right tabular-nums text-slate-700">{fmtInt(row.planOt)}</td>
+                    <td className="py-2 px-2 text-right tabular-nums font-bold text-slate-900">{fmtInt(row.forecastOt)}</td>
+                    <td className="py-2 px-2 text-right tabular-nums">
+                      <span className={`font-bold ${row.diffVsPlan > 0 ? 'text-red-600' : 'text-emerald-700'}`}>
+                        {fmtSignedInt(row.diffVsPlan)}
+                      </span>{' '}
+                      <span className="text-[11px] text-slate-500">{fmtPct(row.diffVsPlanPct)}</span>
+                    </td>
+                    <td className="py-2 px-2 text-right tabular-nums border-r border-slate-100">
+                      <span className={`font-semibold ${row.diffVsPrev > 0 ? 'text-amber-700' : 'text-emerald-700'}`}>
+                        {fmtSignedInt(row.diffVsPrev)}
+                      </span>{' '}
+                      <span className="text-[11px] text-slate-500">{fmtPct(row.diffVsPrevPct)}</span>
+                    </td>
+                    <td className="py-2 px-2 text-right tabular-nums text-slate-700">{fmtDec(row.prevEfficiency, 1)}</td>
+                    <td className="py-2 px-2 text-right tabular-nums font-semibold text-slate-900">{fmtDec(row.currEfficiency, 1)}</td>
+                    <td className={`py-2 px-2 text-right tabular-nums font-semibold border-r border-slate-100 ${row.effDiffPct < 0 ? 'text-red-600' : 'text-emerald-700'}`}>
+                      {fmtPct(row.effDiffPct)}
+                    </td>
+                    <td className="py-2 px-2 text-center border-r border-slate-100">
+                      {otStatusBadge(row.status)}
+                    </td>
+                    <td className="py-2 px-3 text-center">
+                      <button
+                        type="button"
+                        onClick={() => handleQuickConfirm(row.scopeKey)}
+                        className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-semibold transition cursor-pointer ${
+                          row.overPlanCount > 0
+                            ? 'bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-300'
+                            : 'bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200'
+                        }`}
+                      >
+                        <span>
+                          {row.overPlanCount > 0
+                            ? `${t('mcViewOverSites')} (${row.overPlanCount})`
+                            : t('mcViewSites')}
+                        </span>
+                        <ArrowDownRight className="w-3 h-3" />
+                      </button>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      {/* Mục 8: Chi tiết OT và hiệu suất theo địa điểm */}
+      <section ref={table8Ref} className="bg-white border border-slate-200 rounded-xl shadow-xs overflow-hidden scroll-mt-4">
+        <div className="p-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="text-sm font-bold text-slate-800">
+              {t('mcS2M8Title')} <span className="text-slate-400 font-normal">({filteredSites.length})</span>
+            </h2>
+            {table8BlockFilter !== 'ALL' && (
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-blue-100 text-blue-800 text-xs font-semibold">
+                {t('mcFilterByBlockActive')} {table8BlockFilter}
+                <button
+                  type="button"
+                  onClick={() => setTable8BlockFilter('ALL')}
+                  className="hover:text-blue-950 cursor-pointer"
+                  title={t('mcClearBlockFilter')}
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </span>
+            )}
           </div>
 
-          <div className="bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden">
-            <div className="px-4 py-3 border-b border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-3">
-              <div className="flex flex-wrap items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => setViewMode('meals')}
-                  className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-bold cursor-pointer transition ${
-                    viewMode === 'meals'
-                      ? 'bg-blue-600 text-white shadow-xs'
-                      : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-100'
-                  }`}
-                >
-                  <Utensils className="w-3.5 h-3.5" />
-                  {t('d2BtnMeals')}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setViewMode('revenue')}
-                  className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-bold cursor-pointer transition ${
-                    viewMode === 'revenue'
-                      ? 'bg-blue-600 text-white shadow-xs'
-                      : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-100'
-                  }`}
-                >
-                  <DollarSign className="w-3.5 h-3.5" />
-                  {t('d2BtnRevenue')}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setViewMode('split')}
-                  className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold cursor-pointer transition ${
-                    viewMode === 'split'
-                      ? 'bg-slate-800 text-white shadow-xs'
-                      : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-100'
-                  }`}
-                >
-                  <Columns2 className="w-3.5 h-3.5" />
-                  {t('d2BtnSplit')}
-                </button>
-              </div>
-
-              <div className="flex items-center gap-2 text-xs text-slate-500">
-                <span>{t('d2ToggleHint')}</span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const allOpen = openSections.group && openSections.block && openSections.industry;
-                    setOpenSections({ group: !allOpen, block: !allOpen, industry: !allOpen });
-                  }}
-                  className="px-2.5 py-1 rounded-md border border-slate-200 bg-white hover:bg-slate-100 text-slate-700 font-semibold cursor-pointer"
-                >
-                  {openSections.group && openSections.block && openSections.industry
-                    ? t('d2CollapseAll')
-                    : t('d2ExpandAll')}
-                </button>
-              </div>
-            </div>
-
-            {viewMode === 'meals' && (
-              <UnifiedStatusTable
-                panelData={data.meals}
-                dateInfo={dateInfo}
-                unitLabel={t('d2MealUnit')}
-                divisor={1000}
-                decimals={1}
-                openSections={openSections}
-                onToggleSection={toggleSection}
-              />
-            )}
-
-            {viewMode === 'revenue' && (
-              <UnifiedStatusTable
-                panelData={data.revenue}
-                dateInfo={dateInfo}
-                unitLabel={t('d2RevUnit')}
-                divisor={1e6}
-                decimals={0}
-                openSections={openSections}
-                onToggleSection={toggleSection}
-              />
-            )}
-
-            {viewMode === 'split' && (
-              <div className="grid grid-cols-1 2xl:grid-cols-2 divide-y 2xl:divide-y-0 2xl:divide-x divide-slate-200">
-                <div>
-                  <div className="px-3 py-2 bg-[#eef5e9] border-b border-slate-200 text-xs font-extrabold text-slate-800 uppercase">
-                    {t('d2BtnMeals')}
-                  </div>
-                  <UnifiedStatusTable
-                    panelData={data.meals}
-                    dateInfo={dateInfo}
-                    unitLabel={t('d2MealUnit')}
-                    divisor={1000}
-                    decimals={1}
-                    compact
-                    openSections={openSections}
-                    onToggleSection={toggleSection}
-                  />
-                </div>
-                <div>
-                  <div className="px-3 py-2 bg-[#eef5e9] border-b border-slate-200 text-xs font-extrabold text-slate-800 uppercase">
-                    {t('d2BtnRevenue')}
-                  </div>
-                  <UnifiedStatusTable
-                    panelData={data.revenue}
-                    dateInfo={dateInfo}
-                    unitLabel={t('d2RevUnit')}
-                    divisor={1e6}
-                    decimals={0}
-                    compact
-                    openSections={openSections}
-                    onToggleSection={toggleSection}
-                  />
-                </div>
-              </div>
-            )}
-
-            <div className="px-4 py-2.5 bg-slate-50 border-t border-slate-200 text-[11px] text-slate-500">
-              {t('d2Footnote')}
-            </div>
+          <div className="relative w-full sm:w-64">
+            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              value={siteSearch}
+              onChange={(e) => setSiteSearch(e.target.value)}
+              placeholder={t('d1SearchPlaceholder')}
+              className="w-full pl-8 pr-3 py-1.5 text-xs border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+            />
           </div>
-        </>
-      )}
+        </div>
+
+        <div className="overflow-x-auto max-h-[600px] overflow-y-auto">
+          <table className="w-full text-xs border-collapse min-w-[1260px]">
+            <thead className="sticky top-0 z-10 bg-slate-100 text-slate-700 shadow-xs">
+              <tr className="border-b border-slate-200">
+                <th rowSpan={2} className="py-2 px-3 text-left font-bold border-r border-slate-200 min-w-[210px]">
+                  {t('d1ColSite')}
+                </th>
+                <th rowSpan={2} className="py-2 px-2 text-center font-bold border-r border-slate-200 w-16">
+                  {t('mcBlockLabel')}
+                </th>
+                <th colSpan={5} className="py-1.5 px-2 text-center font-bold border-r border-slate-200 bg-amber-50/70 text-amber-900">
+                  {t('mcOtHours')}
+                </th>
+                <th colSpan={3} className="py-1.5 px-2 text-center font-bold border-r border-slate-200 bg-violet-50/70 text-violet-900">
+                  {t('mcEfficiencyPerPerson')}
+                </th>
+                <th rowSpan={2} className="py-2 px-2 text-center font-bold border-r border-slate-200 w-24">
+                  {t('mcOtTrendMonthly')}
+                </th>
+                <th rowSpan={2} className="py-2 px-2 text-center font-bold border-r border-slate-200 w-24">
+                  {t('mcStaffTrendMonthly')}
+                </th>
+                <th rowSpan={2} className="py-2 px-2 text-center font-bold w-32">
+                  {t('d1ColStatus')}
+                </th>
+              </tr>
+              <tr className="border-b border-slate-300 text-[11px] bg-slate-50">
+                <th className="py-1 px-2 text-right font-semibold">{t('mcColActual')} {prevM}</th>
+                <th className="py-1 px-2 text-right font-semibold">{t('mcColPlan')} {currM}</th>
+                <th className="py-1 px-2 text-right font-semibold">{t('mcColForecast')} {currM}</th>
+                <th className="py-1 px-2 text-right font-semibold">{t('mcDiffVsPlanShort')}</th>
+                <th className="py-1 px-2 text-right font-semibold border-r border-slate-200">{t('mcDiffVsPrevShort')} {prevM}</th>
+                <th className="py-1 px-2 text-right font-semibold">{prevM}</th>
+                <th className="py-1 px-2 text-right font-semibold">{currM}</th>
+                <th className="py-1 px-2 text-right font-semibold border-r border-slate-200">{t('d1ColDiff')}</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {filteredSites.map((s) => (
+                <tr
+                  key={s.code_number}
+                  className={`hover:bg-slate-50/90 transition ${
+                    s.status === 'critical_over'
+                      ? 'bg-red-50/30'
+                      : s.status === 'over_plan'
+                        ? 'bg-amber-50/20'
+                        : ''
+                  }`}
+                >
+                  <td className="py-2 px-3 border-r border-slate-100">
+                    <div className="font-bold text-slate-900">{s.location_name}</div>
+                    <div className="text-[10px] text-slate-500">
+                      SM: {s.sm_name} · AM: {s.am_name}
+                    </div>
+                  </td>
+                  <td className="py-2 px-2 text-center font-semibold text-slate-700 border-r border-slate-100 whitespace-nowrap">
+                    {s.blockLabel}
+                  </td>
+                  <td className="py-2 px-2 text-right tabular-nums text-slate-600">{fmtInt(s.prevActualOt)}</td>
+                  <td className="py-2 px-2 text-right tabular-nums text-slate-600">{fmtInt(s.planOt)}</td>
+                  <td className="py-2 px-2 text-right tabular-nums font-bold text-slate-900">{fmtInt(s.forecastOt)}</td>
+                  <td className="py-2 px-2 text-right tabular-nums">
+                    <div className={`font-bold ${s.diffVsPlan > 0 ? 'text-red-600' : 'text-emerald-700'}`}>
+                      {fmtSignedInt(s.diffVsPlan)}
+                    </div>
+                    <div className="text-[10px] text-slate-500">{fmtPct(s.diffVsPlanPct)}</div>
+                  </td>
+                  <td className="py-2 px-2 text-right tabular-nums border-r border-slate-100">
+                    <div className={`font-semibold ${s.diffVsPrev > 0 ? 'text-amber-700' : 'text-emerald-700'}`}>
+                      {fmtSignedInt(s.diffVsPrev)}
+                    </div>
+                    <div className="text-[10px] text-slate-500">{fmtPct(s.diffVsPrevPct)}</div>
+                  </td>
+                  <td className="py-2 px-2 text-right tabular-nums text-slate-600">{fmtDec(s.prevEfficiency, 1)}</td>
+                  <td className="py-2 px-2 text-right tabular-nums font-semibold text-slate-900">{fmtDec(s.currEfficiency, 1)}</td>
+                  <td className={`py-2 px-2 text-right tabular-nums font-semibold border-r border-slate-100 ${s.effDiffPct < 0 ? 'text-red-600' : 'text-emerald-700'}`}>
+                    {fmtPct(s.effDiffPct)}
+                  </td>
+                  <td className="py-2 px-2 text-center border-r border-slate-100">
+                    <MonthlySparkline
+                      points={s.otTrend}
+                      color={s.status === 'critical_over' ? '#dc2626' : s.status === 'over_plan' ? '#d97706' : '#f59e0b'}
+                    />
+                  </td>
+                  <td className="py-2 px-2 text-center border-r border-slate-100">
+                    <MonthlySparkline points={s.headcountTrend} color="#059669" />
+                  </td>
+                  <td className="py-2 px-2 text-center">
+                    {otStatusBadge(s.status)}
+                  </td>
+                </tr>
+              ))}
+              {!loading && filteredSites.length === 0 && (
+                <tr>
+                  <td colSpan={13} className="py-8 text-center text-slate-400">
+                    {t('d1NoKitchensFilter')}
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+
+        {/* Formula & Status Footnote */}
+        <div className="px-4 py-3 bg-slate-50 border-t border-slate-200 text-[11px] text-slate-600 leading-relaxed">
+          {t('mcFormulaFootnote')}
+        </div>
+      </section>
     </div>
   );
 }
