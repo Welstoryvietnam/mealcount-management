@@ -354,32 +354,98 @@ function computeHrOtAlerts({ userLocations, period = 'day', refDate, groupAb = '
     return a.meals.deltaPct - b.meals.deltaPct;
   });
 
-  // Section 1: Summary KPI cards
-  const sumCurrMeals = sites.reduce((s, r) => s + r.meals.curr, 0);
-  const sumPrevMeals = sites.reduce((s, r) => s + r.meals.prev, 0);
-  const sumCurrStaff = sites.reduce((s, r) => s + r.headcount.curr, 0);
-  const sumPrevStaff = sites.reduce((s, r) => s + r.headcount.prev, 0);
-  const sumCurrOt = round1(sites.reduce((s, r) => s + r.otHours.curr, 0));
-  const sumPrevOt = round1(sites.reduce((s, r) => s + r.otHours.prev, 0));
+  // Helper to compute aggregated weekday-average meals & headcount and total OT across a set of codes in a date range
+  function aggregateRangeForCodes(locCodes, dates) {
+    let totalMeals = 0;
+    let totalOt = 0;
+    let wdMeals = 0;
+    let wdMealDays = 0;
+    let wdStaff = 0;
+    let wdStaffDays = 0;
+    let anyMeals = 0;
+    let anyMealDays = 0;
+    let anyStaff = 0;
+    let anyStaffDays = 0;
+
+    for (const d of dates) {
+      let dayM = 0;
+      let dayS = 0;
+      let dayO = 0;
+      for (const c of locCodes) {
+        const rec = dailyMap.get(`${c}:${d}`);
+        if (rec) {
+          dayM += rec.meals;
+          dayS += rec.headcount;
+          dayO += rec.ot;
+        }
+      }
+      totalMeals += dayM;
+      totalOt += dayO;
+      if (dayM > 0) {
+        anyMeals += dayM;
+        anyMealDays++;
+      }
+      if (dayS > 0) {
+        anyStaff += dayS;
+        anyStaffDays++;
+      }
+      if (isWeekday(d)) {
+        if (dayM > 0) {
+          wdMeals += dayM;
+          wdMealDays++;
+        }
+        if (dayS > 0) {
+          wdStaff += dayS;
+          wdStaffDays++;
+        }
+      }
+    }
+
+    const avgMeals = period === 'day'
+      ? Math.round(totalMeals)
+      : wdMealDays > 0
+        ? Math.round(wdMeals / wdMealDays)
+        : anyMealDays > 0
+          ? Math.round(anyMeals / anyMealDays)
+          : 0;
+
+    const avgStaff = period === 'day'
+      ? (anyStaffDays > 0 ? Math.round(anyStaff / anyStaffDays) : 0)
+      : wdStaffDays > 0
+        ? Math.round(wdStaff / wdStaffDays)
+        : anyStaffDays > 0
+          ? Math.round(anyStaff / anyStaffDays)
+          : 0;
+
+    return {
+      avgMeals,
+      avgStaff,
+      totalOt: round1(totalOt),
+    };
+  }
+
+  // Section 1: Summary KPI cards (weekday average for meals & headcount in week/month, total OT in period)
+  const currAgg = aggregateRangeForCodes(codes, currDates);
+  const prevAgg = aggregateRangeForCodes(codes, prevDates);
 
   const summaryCards = {
     meals: {
-      curr: sumCurrMeals,
-      prev: sumPrevMeals,
-      delta: sumCurrMeals - sumPrevMeals,
-      deltaPct: pctChange(sumCurrMeals, sumPrevMeals),
+      curr: currAgg.avgMeals,
+      prev: prevAgg.avgMeals,
+      delta: currAgg.avgMeals - prevAgg.avgMeals,
+      deltaPct: pctChange(currAgg.avgMeals, prevAgg.avgMeals),
     },
     headcount: {
-      curr: sumCurrStaff,
-      prev: sumPrevStaff,
-      delta: sumCurrStaff - sumPrevStaff,
-      deltaPct: pctChange(sumCurrStaff, sumPrevStaff),
+      curr: currAgg.avgStaff,
+      prev: prevAgg.avgStaff,
+      delta: currAgg.avgStaff - prevAgg.avgStaff,
+      deltaPct: pctChange(currAgg.avgStaff, prevAgg.avgStaff),
     },
     otHours: {
-      curr: sumCurrOt,
-      prev: sumPrevOt,
-      delta: round1(sumCurrOt - sumPrevOt),
-      deltaPct: pctChange(sumCurrOt, sumPrevOt),
+      curr: currAgg.totalOt,
+      prev: prevAgg.totalOt,
+      delta: round1(currAgg.totalOt - prevAgg.totalOt),
+      deltaPct: pctChange(currAgg.totalOt, prevAgg.totalOt),
     },
   };
 

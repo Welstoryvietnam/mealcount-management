@@ -350,7 +350,7 @@ export default function Dashboard1Page() {
                   t={t}
                 />
                 <BarMeter
-                  title={t('mcStaffAvgWeekday')}
+                  title={period === 'day' ? t('mcStaff') : t('mcStaffAvgWeekday')}
                   curr={sc?.headcount?.curr}
                   prev={sc?.headcount?.prev}
                   deltaPct={sc?.headcount?.deltaPct ?? 0}
@@ -607,7 +607,7 @@ export default function Dashboard1Page() {
                       {period === 'day' ? t('mcMealsInDay') : t('mcMealsAvgWeekday')}
                     </th>
                     <th colSpan={3} className="py-1 px-2 text-center font-semibold">
-                      {t('mcStaffAvgWeekday')}
+                      {period === 'day' ? t('mcStaff') : t('mcStaffAvgWeekday')}
                     </th>
                     <th colSpan={3} className="py-1 px-2 text-center font-semibold">
                       {t('mcTotalOtHours')}
