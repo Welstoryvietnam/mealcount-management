@@ -117,8 +117,38 @@ async function buildHrOtTemplateWorkbook(refDate) {
 }
 
 async function importHrOtWorkbook(buffer, username, defaultMonth) {
+  if (!buffer || buffer.length < 4) {
+    throw new Error('File Excel trống hoặc không đọc được dữ liệu.');
+  }
+
+  const magic4 = buffer.slice(0, 4).toString('hex').toLowerCase();
+  const magic8 = buffer.slice(0, 8).toString('hex').toLowerCase();
+
+  // OLE2 Compound File (D0 CF 11 E0 A1 B1 1A E1): encrypted/DRM-protected .xlsx or legacy .xls
+  if (magic8 === 'd0cf11e0a1b11ae1') {
+    throw new Error(
+      'File đang bị mã hóa/đặt mật khẩu (hoặc nhãn bảo mật DRM của công ty) hoặc là file .xls cũ. Vui lòng mở bằng Excel → bỏ mật khẩu / chuyển nhãn không mã hóa → Save As thành "Excel Workbook (*.xlsx)" rồi nạp lại.'
+    );
+  }
+
+  // Valid .xlsx is a ZIP archive starting with PK\x03\x04 (504b0304)
+  if (magic4 !== '504b0304') {
+    throw new Error(
+      `File không đúng định dạng Excel Workbook (.xlsx) chuẩn (header: ${magic4}). Vui lòng mở bằng Excel và Save As thành "Excel Workbook (*.xlsx)".`
+    );
+  }
+
   const wb = new ExcelJS.Workbook();
-  await wb.xlsx.load(buffer);
+  try {
+    await wb.xlsx.load(buffer);
+  } catch (err) {
+    if (String(err?.message || '').includes('end of central directory')) {
+      throw new Error(
+        'File .xlsx bị hỏng cấu trúc ZIP hoặc chưa lưu hoàn tất (có thể đang mở/đồng bộ OneDrive hoặc lưu từ công cụ khác). Vui lòng mở lại bằng Microsoft Excel, chọn Save As → "Excel Workbook (*.xlsx)" và thử nạp lại.'
+      );
+    }
+    throw err;
+  }
 
   const locs = db.prepare('SELECT code_number, location_name FROM locations WHERE is_active = 1').all();
   const byCode = new Map();
@@ -665,8 +695,73 @@ async function buildMealcountReportWorkbook({
   return wb.xlsx.writeBuffer();
 }
 
+function formatImportSummary(stats) {
+  const parts = [];
+  if (stats.masterRows) parts.push(`${stats.masterRows} địa điểm`);
+  if (stats.mealRows) parts.push(`${stats.mealRows} dòng suất ăn`);
+  parts.push(`${stats.staffRows} dòng nhân sự`, `${stats.otRows} dòng OT`, `${stats.planRows} kế hoạch OT`);
+  return `Đã nạp thành công: ${parts.join(', ')}.`;
+}
+
+function getHrOtSyncConfig() {
+  db.prepare(`
+    INSERT OR IGNORE INTO data_sync_configs (id, name, sheet_url, auto_sync_enabled, sync_interval_minutes)
+    VALUES ('hr_ot', 'Mealcount HR/OT/Master (Google Sheet)', '', 0, 60)
+  `).run();
+  return db.prepare('SELECT * FROM data_sync_configs WHERE id = ?').get('hr_ot');
+}
+
+function saveHrOtSyncConfig({ sheet_url, auto_sync_enabled, sync_interval_minutes }) {
+  getHrOtSyncConfig();
+  db.prepare(`
+    UPDATE data_sync_configs
+    SET sheet_url = COALESCE(?, sheet_url),
+        auto_sync_enabled = COALESCE(?, auto_sync_enabled),
+        sync_interval_minutes = COALESCE(?, sync_interval_minutes)
+    WHERE id = 'hr_ot'
+  `).run(
+    sheet_url !== undefined ? String(sheet_url).trim() : null,
+    auto_sync_enabled !== undefined ? (auto_sync_enabled ? 1 : 0) : null,
+    sync_interval_minutes !== undefined ? Math.max(5, Number(sync_interval_minutes) || 60) : null
+  );
+  return getHrOtSyncConfig();
+}
+
+async function syncHrOtFromGoogleSheet(sheetUrl, username, defaultMonth) {
+  const raw = String(sheetUrl || '').trim();
+  if (!raw) throw new Error('Vui lòng nhập đường link Google Sheet.');
+
+  let fetchUrl = raw;
+  const match = raw.match(/\/spreadsheets\/d\/([a-zA-Z0-9-_]+)/);
+  if (match) {
+    fetchUrl = `https://docs.google.com/spreadsheets/d/${match[1]}/export?format=xlsx`;
+  }
+
+  const resp = await fetch(fetchUrl, { redirect: 'follow', signal: AbortSignal.timeout(45000) });
+  if (!resp.ok) {
+    throw new Error(
+      `Không tải được Google Sheet (HTTP ${resp.status}). Hãy bật Chia sẻ (Share) → "Bất kỳ ai có đường liên kết đều có thể xem".`
+    );
+  }
+  const contentType = resp.headers.get('content-type') || '';
+  if (contentType.includes('text/html')) {
+    throw new Error(
+      'Google Sheet đang ở chế độ riêng tư (trả về trang đăng nhập). Vui lòng bật quyền "Anyone with the link can view".'
+    );
+  }
+
+  const buf = Buffer.from(await resp.arrayBuffer());
+  const stats = await importHrOtWorkbook(buf, username || 'gsheet_sync', defaultMonth);
+  const message = formatImportSummary(stats);
+  return { stats, message };
+}
+
 module.exports = {
   buildHrOtTemplateWorkbook,
   importHrOtWorkbook,
   buildMealcountReportWorkbook,
+  formatImportSummary,
+  getHrOtSyncConfig,
+  saveHrOtSyncConfig,
+  syncHrOtFromGoogleSheet,
 };

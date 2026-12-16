@@ -6,6 +6,7 @@ import {
   X,
   CheckCircle2,
   FileSpreadsheet,
+  Link2,
 } from 'lucide-react';
 import { apiFetch, downloadFile } from '../api';
 import { useAuth } from '../context/AuthContext';
@@ -42,12 +43,70 @@ export default function HrOtFilterBar({
   const isAdmin = user?.role === 'admin';
 
   const [showUpload, setShowUpload] = useState(false);
+  const [importMode, setImportMode] = useState('google'); // 'google' | 'file'
   const [selectedFile, setSelectedFile] = useState(null);
   const [planMonth, setPlanMonth] = useState((refDate || '').slice(0, 7));
   const [uploading, setUploading] = useState(false);
   const [uploadMsg, setUploadMsg] = useState(null);
   const [uploadErr, setUploadErr] = useState('');
   const [exporting, setExporting] = useState(false);
+
+  // Google Sheet sync state
+  const [sheetUrl, setSheetUrl] = useState('');
+  const [autoSyncEnabled, setAutoSyncEnabled] = useState(false);
+  const [syncInterval, setSyncInterval] = useState(60);
+  const [lastSyncInfo, setLastSyncInfo] = useState(null);
+
+  async function openDataModal() {
+    setPlanMonth((refDate || '').slice(0, 7));
+    setUploadMsg(null);
+    setUploadErr('');
+    setShowUpload(true);
+    try {
+      const res = await apiFetch('/api/dashboard/hr-ot-google-sync');
+      if (res?.config) {
+        setSheetUrl(res.config.sheet_url || '');
+        setAutoSyncEnabled(Boolean(res.config.auto_sync_enabled));
+        setSyncInterval(Number(res.config.sync_interval_minutes) || 60);
+        setLastSyncInfo({
+          at: res.config.last_sync_at,
+          status: res.config.last_sync_status,
+          message: res.config.last_sync_message,
+        });
+      }
+    } catch {}
+  }
+
+  async function handleGoogleSync(saveOnly = false) {
+    setUploading(true);
+    setUploadErr('');
+    setUploadMsg(null);
+    try {
+      const res = await apiFetch('/api/dashboard/hr-ot-google-sync', {
+        method: 'POST',
+        body: JSON.stringify({
+          sheet_url: sheetUrl,
+          month: planMonth,
+          auto_sync_enabled: autoSyncEnabled,
+          sync_interval_minutes: syncInterval,
+          saveOnly,
+        }),
+      });
+      setUploadMsg(res.message || 'Đồng bộ thành công');
+      if (res.config) {
+        setLastSyncInfo({
+          at: res.config.last_sync_at,
+          status: res.config.last_sync_status,
+          message: res.config.last_sync_message,
+        });
+      }
+      if (!saveOnly && onImportSuccess) onImportSuccess();
+    } catch (err) {
+      setUploadErr(err.message || 'Lỗi đồng bộ Google Sheet');
+    } finally {
+      setUploading(false);
+    }
+  }
 
   const scopeTitle = [
     groupAb && groupAb !== 'ALL' ? `${t('mcGroupLabel')} ${groupAb}` : t('mcAllCompany'),
@@ -297,16 +356,11 @@ export default function HrOtFilterBar({
           <span>{t('mcDownloadReport')}</span>
         </button>
 
-        {/* 12. Admin-only Nạp Excel button */}
+        {/* 12. Admin-only Nạp dữ liệu (Google Sheet / Excel) button */}
         {isAdmin && (
           <button
             type="button"
-            onClick={() => {
-              setPlanMonth((refDate || '').slice(0, 7));
-              setUploadMsg(null);
-              setUploadErr('');
-              setShowUpload(true);
-            }}
+            onClick={openDataModal}
             className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-semibold rounded-[4px] border border-[#3b5bdb] text-[#3b5bdb] bg-white hover:bg-[#3b5bdb] hover:text-white transition cursor-pointer shrink-0 whitespace-nowrap"
           >
             <Upload className="w-3 h-3" />
@@ -343,6 +397,144 @@ export default function HrOtFilterBar({
               </button>
             </div>
 
+            {/* Mode Tabs: Google Sheet Sync | Upload Excel */}
+            <div className="px-5 pt-3 flex gap-2 border-b border-slate-200 bg-white">
+              <button
+                type="button"
+                onClick={() => {
+                  setImportMode('google');
+                  setUploadErr('');
+                  setUploadMsg(null);
+                }}
+                className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold border-b-2 transition cursor-pointer -mb-px ${
+                  importMode === 'google'
+                    ? 'border-[#3b5bdb] text-[#3b5bdb]'
+                    : 'border-transparent text-slate-500 hover:text-slate-700'
+                }`}
+              >
+                <Link2 className="w-3.5 h-3.5" />
+                <span>{t('mcTabGoogleSync')}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setImportMode('file');
+                  setUploadErr('');
+                  setUploadMsg(null);
+                }}
+                className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold border-b-2 transition cursor-pointer -mb-px ${
+                  importMode === 'file'
+                    ? 'border-[#3b5bdb] text-[#3b5bdb]'
+                    : 'border-transparent text-slate-500 hover:text-slate-700'
+                }`}
+              >
+                <Upload className="w-3.5 h-3.5" />
+                <span>{t('mcTabUploadFile')}</span>
+              </button>
+            </div>
+
+            {importMode === 'google' ? (
+              <div className="p-5 space-y-4">
+                <p className="text-xs text-slate-600 leading-relaxed">{t('mcGoogleSheetDesc')}</p>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    {t('mcGoogleSheetUrl')}
+                  </label>
+                  <input
+                    type="url"
+                    value={sheetUrl}
+                    onChange={(e) => setSheetUrl(e.target.value)}
+                    placeholder="https://docs.google.com/spreadsheets/d/..."
+                    className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#3b5bdb]"
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      {t('mcUploadMonth')}
+                    </label>
+                    <input
+                      type="month"
+                      value={planMonth}
+                      onChange={(e) => setPlanMonth(e.target.value)}
+                      className="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#3b5bdb]"
+                    />
+                  </div>
+                  <div className="flex items-center justify-between gap-2 p-2 rounded-lg bg-slate-50 border border-slate-200">
+                    <label className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-700 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={autoSyncEnabled}
+                        onChange={(e) => setAutoSyncEnabled(e.target.checked)}
+                        className="rounded border-slate-300 text-[#3b5bdb]"
+                      />
+                      <span>{t('mcGoogleAutoSync')}</span>
+                    </label>
+                    <div className="inline-flex items-center gap-1 text-xs text-slate-600">
+                      <input
+                        type="number"
+                        min="5"
+                        max="1440"
+                        value={syncInterval}
+                        onChange={(e) => setSyncInterval(Number(e.target.value) || 60)}
+                        className="w-12 px-1.5 py-0.5 text-xs border border-slate-300 rounded bg-white text-right"
+                      />
+                      <span>{t('mcGoogleInterval')}</span>
+                    </div>
+                  </div>
+                </div>
+
+                {lastSyncInfo?.at && (
+                  <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200 text-[11px] text-slate-600">
+                    <span className="font-semibold">{t('mcGoogleLastSync')}:</span> {lastSyncInfo.at} —{' '}
+                    <span className={lastSyncInfo.status === 'error' ? 'text-red-600 font-semibold' : 'text-emerald-700'}>
+                      {lastSyncInfo.message}
+                    </span>
+                  </div>
+                )}
+
+                {uploadErr && (
+                  <div className="p-2.5 rounded-lg bg-red-50 border border-red-200 text-red-700 text-xs">
+                    {uploadErr}
+                  </div>
+                )}
+                {uploadMsg && (
+                  <div className="p-2.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs flex items-center gap-1.5">
+                    <CheckCircle2 className="w-4 h-4 shrink-0" />
+                    <span>{uploadMsg}</span>
+                  </div>
+                )}
+
+                <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
+                  <button
+                    type="button"
+                    onClick={() => setShowUpload(false)}
+                    className="px-3.5 py-1.5 text-xs font-semibold rounded-lg border border-slate-300 text-slate-700 hover:bg-slate-50 cursor-pointer"
+                  >
+                    {t('close')}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={uploading}
+                    onClick={() => handleGoogleSync(true)}
+                    className="px-3.5 py-1.5 text-xs font-semibold rounded-lg border border-[#3b5bdb] text-[#3b5bdb] hover:bg-blue-50 disabled:opacity-50 cursor-pointer"
+                  >
+                    {t('mcGoogleSaveCfg')}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!sheetUrl.trim() || uploading}
+                    onClick={() => handleGoogleSync(false)}
+                    className="inline-flex items-center gap-1.5 px-4 py-1.5 text-xs font-semibold rounded-lg bg-[#3b5bdb] hover:bg-[#2f4bc4] text-white disabled:opacity-50 cursor-pointer"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${uploading ? 'animate-spin' : ''}`} />
+                    <span>{uploading ? t('mcGoogleSyncing') : t('mcGoogleSyncNow')}</span>
+                  </button>
+                </div>
+              </div>
+            ) : (
             <form onSubmit={handleUploadSubmit} className="p-5 space-y-4">
               <p className="text-xs text-slate-600 leading-relaxed">{t('mcUploadDesc')}</p>
 
@@ -414,6 +606,7 @@ export default function HrOtFilterBar({
                 </button>
               </div>
             </form>
+            )}
           </div>
         </div>
       )}

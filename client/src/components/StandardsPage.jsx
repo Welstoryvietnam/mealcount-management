@@ -7,14 +7,13 @@ import {
   CheckCircle2,
   AlertCircle,
   X,
-  Sheet,
-  RefreshCw,
   CalendarRange,
   Sliders,
   Filter,
 } from 'lucide-react';
 import { apiFetch, downloadFile, formatVND, getYesterdayISO } from '../api';
 import { useAuth } from '../context/AuthContext';
+import UnifiedGoogleSyncCard from './UnifiedGoogleSyncCard';
 
 const EMPTY_FORM = {
   code_number: '',
@@ -29,7 +28,6 @@ const EMPTY_FORM = {
 export default function StandardsPage() {
   const { user } = useAuth();
   const canEdit = user.role === 'admin' || user.role === 'block_manager';
-  const isAdmin = user.role === 'admin';
 
   const [subTab, setSubTab] = useState('plan'); // 'plan' | 'catalog'
   const [month, setMonth] = useState(getYesterdayISO().slice(0, 7));
@@ -38,15 +36,6 @@ export default function StandardsPage() {
 
   // Plan & LY monthly summary
   const [planData, setPlanData] = useState(null);
-  const [planSyncCfg, setPlanSyncCfg] = useState({
-    sheet_url: '',
-    auto_sync_enabled: false,
-    sync_interval_minutes: 1440,
-    last_sync_at: '',
-    last_sync_status: '',
-    last_sync_message: '',
-  });
-  const [syncingPlan, setSyncingPlan] = useState(false);
 
   // Kitchen catalog
   const [locations, setLocations] = useState([]);
@@ -57,16 +46,13 @@ export default function StandardsPage() {
 
   const loadAll = useCallback(async () => {
     try {
-      const [stdRes, sumRes, syncRes] = await Promise.all([
+      const [stdRes, sumRes] = await Promise.all([
         apiFetch(`/api/standards?block=${encodeURIComponent(block === 'ALL' ? '' : block)}`),
         apiFetch(`/api/plans/summary?month=${encodeURIComponent(month)}&block=${encodeURIComponent(block)}`),
-        apiFetch('/api/plans/sync-configs'),
       ]);
       setLocations(stdRes.locations || []);
       setBlocks(stdRes.blocks || []);
       setPlanData(sumRes);
-      const pCfg = (syncRes.configs || []).find((c) => c.id === 'plan');
-      if (pCfg) setPlanSyncCfg(pCfg);
     } catch (err) {
       setFeedback({ type: 'error', text: err.message });
     }
@@ -104,42 +90,6 @@ export default function StandardsPage() {
     } finally {
       setUploading(false);
       e.target.value = '';
-    }
-  };
-
-  const handleSavePlanSync = async (e) => {
-    e.preventDefault();
-    setFeedback(null);
-    try {
-      const res = await apiFetch('/api/plans/sync-configs/plan', {
-        method: 'PUT',
-        body: JSON.stringify(planSyncCfg),
-      });
-      setFeedback({ type: 'success', text: res.message });
-      await loadAll();
-    } catch (err) {
-      setFeedback({ type: 'error', text: err.message });
-    }
-  };
-
-  const handleSyncPlanNow = async () => {
-    setSyncingPlan(true);
-    setFeedback(null);
-    try {
-      if (isAdmin) {
-        await apiFetch('/api/plans/sync-configs/plan', {
-          method: 'PUT',
-          body: JSON.stringify(planSyncCfg),
-        });
-      }
-      const res = await apiFetch('/api/plans/sync-now/plan', { method: 'POST' });
-      setFeedback({ type: 'success', text: res.message });
-      await loadAll();
-    } catch (err) {
-      setFeedback({ type: 'error', text: err.message });
-      await loadAll();
-    } finally {
-      setSyncingPlan(false);
     }
   };
 
@@ -248,6 +198,9 @@ export default function StandardsPage() {
           <span>{feedback.text}</span>
         </div>
       )}
+
+      {/* Unified Google Sheet Sync */}
+      <UnifiedGoogleSyncCard onSyncSuccess={loadAll} onFeedback={setFeedback} />
 
       {subTab === 'plan' ? (
         <>
@@ -367,65 +320,6 @@ export default function StandardsPage() {
             </div>
           )}
 
-          {/* Google Sheet Sync for Plan & LY */}
-          <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
-            <div className="px-5 py-3.5 border-b border-slate-200 flex items-center gap-2 bg-slate-50">
-              <Sheet className="w-5 h-5 text-emerald-700" />
-              <h2 className="text-sm font-bold text-slate-900">
-                Đồng bộ Kế hoạch &amp; Năm trước từ Google Sheet
-              </h2>
-            </div>
-            <form onSubmit={handleSavePlanSync} className="p-5 space-y-3">
-              <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
-                <div className="md:col-span-3">
-                  <input
-                    type="text"
-                    disabled={!isAdmin}
-                    value={planSyncCfg.sheet_url}
-                    onChange={(e) => setPlanSyncCfg({ ...planSyncCfg, sheet_url: e.target.value })}
-                    placeholder="Dán link Google Sheet chứa Kế hoạch & Năm trước (chế độ Anyone with the link can view)..."
-                    className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm disabled:bg-slate-100"
-                  />
-                </div>
-                <div className="flex items-center gap-2">
-                  <label className="flex items-center gap-1.5 text-xs font-medium text-slate-700 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      disabled={!isAdmin}
-                      checked={planSyncCfg.auto_sync_enabled}
-                      onChange={(e) => setPlanSyncCfg({ ...planSyncCfg, auto_sync_enabled: e.target.checked })}
-                    />
-                    <span>Tự động đồng bộ</span>
-                  </label>
-                  {isAdmin && (
-                    <>
-                      <button
-                        type="submit"
-                        className="px-3 py-2 bg-slate-800 hover:bg-slate-900 text-white rounded-lg text-xs font-semibold cursor-pointer"
-                      >
-                        Lưu
-                      </button>
-                      <button
-                        type="button"
-                        onClick={handleSyncPlanNow}
-                        disabled={syncingPlan || !planSyncCfg.sheet_url}
-                        className="flex items-center gap-1 px-3 py-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white rounded-lg text-xs font-semibold cursor-pointer"
-                      >
-                        <RefreshCw className={`w-3.5 h-3.5 ${syncingPlan ? 'animate-spin' : ''}`} />
-                        <span>Đồng bộ</span>
-                      </button>
-                    </>
-                  )}
-                </div>
-              </div>
-              {planSyncCfg.last_sync_at && (
-                <div className="text-xs text-slate-600">
-                  Lần đồng bộ gần nhất: <strong>{planSyncCfg.last_sync_at}</strong> ({planSyncCfg.last_sync_status}) — {planSyncCfg.last_sync_message}
-                </div>
-              )}
-            </form>
-          </div>
-
           {/* Monthly Plan & LY Table per Kitchen */}
           <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
             <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
@@ -502,8 +396,8 @@ export default function StandardsPage() {
               <>
                 <label className="flex items-center gap-2 px-3.5 py-2 bg-teal-600 hover:bg-teal-700 text-white rounded-lg text-sm font-medium cursor-pointer">
                   <Upload className="w-4 h-4" />
-                  <span>{uploading ? 'Đang import...' : 'Upload Danh mục Excel'}</span>
-                  <input type="file" accept=".xlsx" onChange={handleUploadCatalog} className="hidden" disabled={uploading} />
+                  <span>{uploading ? 'Đang import...' : 'Upload Danh mục Excel/CSV'}</span>
+                  <input type="file" accept=".xlsx,.csv" onChange={handleUploadCatalog} className="hidden" disabled={uploading} />
                 </label>
 
                 <button

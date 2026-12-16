@@ -3,6 +3,8 @@ const multer = require('multer');
 const ExcelJS = require('exceljs');
 const { db } = require('../db');
 const { requireAuth, requireRole, getScopedLocations, canAccessLocation } = require('../auth');
+const { readWorkbookSheets } = require('../utils/importer');
+const { importStandardsRecords } = require('../services/dataImport');
 
 const router = express.Router();
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 * 1024 * 1024 } });
@@ -115,86 +117,12 @@ router.get('/template', async (req, res) => {
 
 router.post('/upload', requireRole('admin', 'block_manager'), upload.single('file'), async (req, res) => {
   if (!req.file) {
-    return res.status(400).json({ error: 'Vui lòng chọn file Excel (.xlsx).' });
+    return res.status(400).json({ error: 'Vui lòng chọn file Excel (.xlsx) hoặc CSV.' });
   }
 
   try {
-    const workbook = new ExcelJS.Workbook();
-    await workbook.xlsx.load(req.file.buffer);
-    const sheet = workbook.worksheets[0];
-    if (!sheet) {
-      return res.status(400).json({ error: 'File Excel không có sheet dữ liệu.' });
-    }
-
-    const headerRow = sheet.getRow(1);
-    const colMap = {};
-    headerRow.eachCell((cell, colNum) => {
-      const key = String(cell.value || '').trim().toLowerCase();
-      colMap[key] = colNum;
-    });
-
-    if (!colMap.code_number || !colMap.location_name || !colMap.operating_block) {
-      return res.status(400).json({
-        error: 'File Excel thiếu cột bắt buộc: code_number, location_name, operating_block.',
-      });
-    }
-
-    const upsert = db.prepare(`
-      INSERT INTO locations (
-        code_number, location_name, operating_block, unit_price, profit_margin_pct,
-        planned_daily_meals, planned_monthly_meals, planned_monthly_revenue, planned_monthly_profit, is_active, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, datetime('now', 'localtime'))
-      ON CONFLICT(code_number) DO UPDATE SET
-        location_name = excluded.location_name,
-        operating_block = excluded.operating_block,
-        unit_price = excluded.unit_price,
-        profit_margin_pct = excluded.profit_margin_pct,
-        planned_daily_meals = excluded.planned_daily_meals,
-        planned_monthly_meals = excluded.planned_monthly_meals,
-        planned_monthly_revenue = excluded.planned_monthly_revenue,
-        planned_monthly_profit = excluded.planned_monthly_profit,
-        is_active = 1,
-        updated_at = datetime('now', 'localtime')
-    `);
-
-    let count = 0;
-    const skipped = [];
-
-    db.exec('BEGIN');
-    try {
-      sheet.eachRow((row, rowNumber) => {
-        if (rowNumber === 1) return;
-        const code = String(row.getCell(colMap.code_number).value || '').trim();
-        const name = String(row.getCell(colMap.location_name).value || '').trim();
-        const block = String(row.getCell(colMap.operating_block).value || '').trim();
-        if (!code || !name || !block) return;
-
-        if (!canAccessLocation(req.user, { code_number: code, operating_block: block })) {
-          skipped.push(code);
-          return;
-        }
-
-        const price = Number(colMap.unit_price ? row.getCell(colMap.unit_price).value : 35000) || 0;
-        const margin = Number(colMap.profit_margin_pct ? row.getCell(colMap.profit_margin_pct).value : 15) || 0;
-        const daily = Number(colMap.planned_daily_meals ? row.getCell(colMap.planned_daily_meals).value : 0) || 0;
-        const monthlyMeals = Number(colMap.planned_monthly_meals ? row.getCell(colMap.planned_monthly_meals).value : 0) || daily * 26;
-        const monthlyRev = Number(colMap.planned_monthly_revenue ? row.getCell(colMap.planned_monthly_revenue).value : 0) || monthlyMeals * price;
-        const monthlyProfit = Number(colMap.planned_monthly_profit ? row.getCell(colMap.planned_monthly_profit).value : 0) || Math.round(monthlyRev * (margin / 100));
-
-        upsert.run(code, name, block, price, margin, daily, monthlyMeals, monthlyRev, monthlyProfit);
-        count++;
-      });
-      db.exec('COMMIT');
-    } catch (e) {
-      db.exec('ROLLBACK');
-      throw e;
-    }
-
-    res.json({
-      message: `Đã cập nhật ${count} địa điểm tiêu chuẩn.`,
-      updatedCount: count,
-      skippedUnauthorized: skipped,
-    });
+    const sheets = await readWorkbookSheets(req.file.buffer, req.file.originalname);
+    res.json(importStandardsRecords(sheets, req.user));
   } catch (err) {
     res.status(400).json({ error: `Lỗi đọc file Excel: ${err.message}` });
   }

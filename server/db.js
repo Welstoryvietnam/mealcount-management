@@ -323,8 +323,22 @@ function seedData() {
     INSERT OR IGNORE INTO data_sync_configs (id, name, sync_interval_minutes, recent_days)
     VALUES (?, ?, ?, ?)
   `);
+  dataSyncInsert.run('unified', 'Đồng bộ Tổng hợp (1 File Google Sheet nhiều sheet)', 60, 7);
   dataSyncInsert.run('plan', 'Kế hoạch & Thực tế năm trước (theo ngày)', 1440, 0);
   dataSyncInsert.run('actual', 'Thực tế suất ăn & doanh thu D-1', 60, 7);
+  dataSyncInsert.run('standards', 'Danh mục Bếp (Đơn giá & Tỷ suất LN)', 1440, 0);
+
+  // Migrate first existing non-empty sheet_url to 'unified' if 'unified' is still empty
+  const unifiedCfg = db.prepare("SELECT sheet_url FROM data_sync_configs WHERE id = 'unified'").get();
+  if (unifiedCfg && !unifiedCfg.sheet_url) {
+    const existing = db
+      .prepare("SELECT sheet_url, auto_sync_enabled, sync_interval_minutes FROM data_sync_configs WHERE id IN ('hr_ot', 'actual', 'plan', 'standards') AND sheet_url != '' LIMIT 1")
+      .get();
+    if (existing) {
+      db.prepare("UPDATE data_sync_configs SET sheet_url = ?, auto_sync_enabled = ?, sync_interval_minutes = ? WHERE id = 'unified'")
+        .run(existing.sheet_url, existing.auto_sync_enabled, existing.sync_interval_minutes);
+    }
+  }
 
   // Demo plan data: previous month + current month, plan = default daily plan, LY = ±7%
   const planCount = db.prepare('SELECT COUNT(*) AS cnt FROM daily_plans').get().cnt;

@@ -4,10 +4,19 @@ const { db } = require('../db');
 const { getScopedLocations, canAccessLocation, requireAuth, requireRole } = require('../auth');
 const { computePeriod, summarize, monthBounds, dateList } = require('../services/metrics');
 const { computeHrOtAlerts, computeOtForecast } = require('../services/hrOtAnalytics');
-const { buildHrOtTemplateWorkbook, importHrOtWorkbook, buildMealcountReportWorkbook } = require('../services/hrOtExcel');
+const {
+  buildHrOtTemplateWorkbook,
+  importHrOtWorkbook,
+  buildMealcountReportWorkbook,
+  formatImportSummary,
+  getHrOtSyncConfig,
+  saveHrOtSyncConfig,
+  syncHrOtFromGoogleSheet,
+} = require('../services/hrOtExcel');
+const { syncUnifiedGoogleSheet } = require('../services/dataImport');
 const { getYesterdayISO, shiftDateISO, DEFAULT_THRESHOLD_PCT } = require('../utils/calculations');
 
-const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 15 * 1024 * 1024 } });
+const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 30 * 1024 * 1024 } });
 
 const router = express.Router();
 router.use(requireAuth);
@@ -1042,18 +1051,75 @@ router.post('/import-hr-ot-excel', requireRole('admin'), upload.single('file'), 
       ? req.body.month
       : getDefaultReportDate().slice(0, 7);
     const stats = await importHrOtWorkbook(req.file.buffer, req.user.username, defaultMonth);
-    const parts = [];
-    if (stats.masterRows) parts.push(`${stats.masterRows} địa điểm`);
-    if (stats.mealRows) parts.push(`${stats.mealRows} dòng suất ăn`);
-    parts.push(`${stats.staffRows} dòng nhân sự`, `${stats.otRows} dòng OT`, `${stats.planRows} kế hoạch OT`);
     res.json({
       ok: true,
-      message: `Đã nạp thành công: ${parts.join(', ')}.`,
+      message: formatImportSummary(stats),
       stats,
     });
   } catch (err) {
-    console.error('[import-hr-ot-excel]', err);
+    const magic = req.file?.buffer ? req.file.buffer.slice(0, 8).toString('hex') : 'none';
+    console.error('[import-hr-ot-excel]', req.file?.originalname, req.file?.size, `magic=${magic}`, err);
     res.status(400).json({ error: err.message || 'Lỗi đọc file Excel' });
+  }
+});
+
+// Get unified Google Sheet sync config (Admin only)
+router.get('/hr-ot-google-sync', requireRole('admin'), (req, res) => {
+  try {
+    const unified = db.prepare("SELECT * FROM data_sync_configs WHERE id = 'unified'").get();
+    res.json({ config: unified || getHrOtSyncConfig() });
+  } catch (err) {
+    res.status(500).json({ error: err.message || 'Lỗi đọc cấu hình đồng bộ Google Sheet' });
+  }
+});
+
+// Save config and/or run unified Google Sheet sync immediately (Admin only)
+router.post('/hr-ot-google-sync', requireRole('admin'), async (req, res) => {
+  try {
+    const { sheet_url, month, auto_sync_enabled, sync_interval_minutes, saveOnly } = req.body || {};
+    db.prepare(`
+      UPDATE data_sync_configs
+      SET sheet_url = COALESCE(?, sheet_url),
+          auto_sync_enabled = COALESCE(?, auto_sync_enabled),
+          sync_interval_minutes = COALESCE(?, sync_interval_minutes)
+      WHERE id = 'unified'
+    `).run(
+      sheet_url !== undefined ? String(sheet_url).trim() : null,
+      auto_sync_enabled !== undefined ? (auto_sync_enabled ? 1 : 0) : null,
+      sync_interval_minutes !== undefined ? Math.max(5, Number(sync_interval_minutes) || 60) : null
+    );
+    const cfg = db.prepare("SELECT * FROM data_sync_configs WHERE id = 'unified'").get();
+    if (saveOnly) {
+      return res.json({ ok: true, message: 'Đã lưu cấu hình Google Sheet.', config: cfg });
+    }
+    const defaultMonth = /^\d{4}-\d{2}$/.test(month || '')
+      ? month
+      : getDefaultReportDate().slice(0, 7);
+
+    const { stats, message } = await syncUnifiedGoogleSheet(cfg.sheet_url, req.user, {
+      defaultMonth,
+      recentDays: Number(cfg.recent_days) || 0,
+    });
+    db.prepare(`
+      UPDATE data_sync_configs
+      SET last_sync_at = datetime('now', 'localtime'), last_sync_status = 'success', last_sync_message = ?
+      WHERE id = 'unified'
+    `).run(message);
+
+    res.json({
+      ok: true,
+      message,
+      stats,
+      config: db.prepare("SELECT * FROM data_sync_configs WHERE id = 'unified'").get(),
+    });
+  } catch (err) {
+    db.prepare(`
+      UPDATE data_sync_configs
+      SET last_sync_at = datetime('now', 'localtime'), last_sync_status = 'error', last_sync_message = ?
+      WHERE id = 'unified'
+    `).run(err.message || 'Lỗi đồng bộ Google Sheet');
+    console.error('[hr-ot-google-sync]', err);
+    res.status(400).json({ error: err.message || 'Lỗi đồng bộ Google Sheet' });
   }
 });
 

@@ -1,6 +1,6 @@
 const { db } = require('../db');
 const { canAccessLocation } = require('../auth');
-const { pick, hasAnyColumn, toISODate, toNumber, fetchGoogleSheetRecords } = require('../utils/importer');
+const { pick, hasAnyColumn, toISODate, toNumber, fetchGoogleSheetRecords, readWorkbookSheets } = require('../utils/importer');
 const { getTodayISO, shiftDateISO } = require('../utils/calculations');
 
 const COLS = {
@@ -14,6 +14,14 @@ const COLS = {
   actualMeals: ['actual_meals', 'suất ăn thực tế', 'suat_an_thuc_te', 'thực tế suất ăn', 'tt suất ăn'],
   actualRevenue: ['actual_revenue', 'doanh thu thực tế', 'doanh_thu_thuc_te', 'thực tế doanh thu', 'tt doanh thu'],
   note: ['note', 'ghi chú', 'ghi_chu'],
+  locationName: ['location_name', 'tên bếp', 'ten_bep', 'ten bep', 'tên địa điểm', 'ten_dia_diem', 'site'],
+  operatingBlock: ['operating_block', 'ban', 'khối', 'khoi', 'block', 'khối / ban', 'khoi / ban'],
+  unitPrice: ['unit_price', 'đơn giá', 'don_gia', 'don gia'],
+  profitMarginPct: ['profit_margin_pct', 'tỷ suất ln', 'ty_suat_ln', 'tỷ suất lợi nhuận', 'ty_suat_loi_nhuan', 'margin'],
+  plannedDailyMeals: ['planned_daily_meals', 'suất/ngày', 'suat/ngay', 'kh suất/ngày', 'ke_hoach_ngay'],
+  plannedMonthlyMeals: ['planned_monthly_meals', 'suất/tháng', 'suat/thang', 'kh suất/tháng', 'ke_hoach_thang'],
+  plannedMonthlyRevenue: ['planned_monthly_revenue', 'dt/tháng', 'doanh thu/tháng', 'kh doanh thu/tháng'],
+  plannedMonthlyProfit: ['planned_monthly_profit', 'ln/tháng', 'lợi nhuận/tháng', 'kh lợi nhuận/tháng'],
 };
 
 const SYSTEM_USER = { username: 'gsheet_sync', role: 'admin', allowed_blocks: ['*'], allowed_locations: ['*'] };
@@ -362,6 +370,81 @@ function importActualRecords(input, user, { fallbackDate, fallbackMonth = '', re
   };
 }
 
+function importStandardsRecords(input, user = SYSTEM_USER) {
+  const sheets = Array.isArray(input) ? input : [input];
+  const sheet = sheets.find((s) => s && s.headers && s.headers.length > 0);
+  if (!sheet) {
+    throw new Error('File Excel hoặc Google Sheet không có sheet dữ liệu.');
+  }
+
+  const { headers, records } = sheet;
+  if (
+    !hasAnyColumn(headers, COLS.code) ||
+    !hasAnyColumn(headers, COLS.locationName) ||
+    !hasAnyColumn(headers, COLS.operatingBlock)
+  ) {
+    throw new Error('Dữ liệu thiếu cột bắt buộc: code_number, location_name, operating_block.');
+  }
+
+  const upsert = db.prepare(`
+    INSERT INTO locations (
+      code_number, location_name, operating_block, unit_price, profit_margin_pct,
+      planned_daily_meals, planned_monthly_meals, planned_monthly_revenue, planned_monthly_profit, is_active, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, datetime('now', 'localtime'))
+    ON CONFLICT(code_number) DO UPDATE SET
+      location_name = excluded.location_name,
+      operating_block = excluded.operating_block,
+      unit_price = excluded.unit_price,
+      profit_margin_pct = excluded.profit_margin_pct,
+      planned_daily_meals = excluded.planned_daily_meals,
+      planned_monthly_meals = excluded.planned_monthly_meals,
+      planned_monthly_revenue = excluded.planned_monthly_revenue,
+      planned_monthly_profit = excluded.planned_monthly_profit,
+      is_active = 1,
+      updated_at = datetime('now', 'localtime')
+  `);
+
+  let count = 0;
+  const skipped = [];
+
+  db.exec('BEGIN');
+  try {
+    for (const rec of records) {
+      const code = String(pick(rec, COLS.code) ?? '').trim();
+      const name = String(pick(rec, COLS.locationName) ?? '').trim();
+      const block = String(pick(rec, COLS.operatingBlock) ?? '').trim();
+      if (!code || !name || !block) continue;
+
+      if (!canAccessLocation(user, { code_number: code, operating_block: block })) {
+        skipped.push(code);
+        continue;
+      }
+
+      const rawPrice = pick(rec, COLS.unitPrice);
+      const rawMargin = pick(rec, COLS.profitMarginPct);
+      const price = (rawPrice !== undefined ? toNumber(rawPrice) : 35000) || 0;
+      const margin = (rawMargin !== undefined ? toNumber(rawMargin) : 15) || 0;
+      const daily = toNumber(pick(rec, COLS.plannedDailyMeals)) || 0;
+      const monthlyMeals = toNumber(pick(rec, COLS.plannedMonthlyMeals)) || daily * 26;
+      const monthlyRev = toNumber(pick(rec, COLS.plannedMonthlyRevenue)) || monthlyMeals * price;
+      const monthlyProfit = toNumber(pick(rec, COLS.plannedMonthlyProfit)) || Math.round(monthlyRev * (margin / 100));
+
+      upsert.run(code, name, block, price, margin, daily, monthlyMeals, monthlyRev, monthlyProfit);
+      count++;
+    }
+    db.exec('COMMIT');
+  } catch (e) {
+    db.exec('ROLLBACK');
+    throw e;
+  }
+
+  return {
+    message: `Đã cập nhật ${count} địa điểm tiêu chuẩn.`,
+    updatedCount: count,
+    skippedUnauthorized: skipped,
+  };
+}
+
 function setSyncStatus(id, status, message) {
   db.prepare(`
     UPDATE data_sync_configs
@@ -370,11 +453,123 @@ function setSyncStatus(id, status, message) {
   `).run(status, message, id);
 }
 
+async function fetchGoogleSheetXlsxBuffer(sheetUrl) {
+  const raw = String(sheetUrl || '').trim();
+  if (!raw) throw new Error('Chưa cấu hình URL Google Sheet.');
+  const match = raw.match(/\/spreadsheets\/d\/([a-zA-Z0-9-_]+)/);
+  if (!match) {
+    throw new Error('Link Google Sheet không hợp lệ. Vui lòng dán link dạng https://docs.google.com/spreadsheets/d/...');
+  }
+  const xlsxUrl = `https://docs.google.com/spreadsheets/d/${match[1]}/export?format=xlsx`;
+  const resp = await fetch(xlsxUrl, { redirect: 'follow', signal: AbortSignal.timeout(45000) });
+  if (!resp.ok) {
+    throw new Error(`Không tải được Google Sheet (HTTP ${resp.status}). Hãy bật chia sẻ "Bất kỳ ai có đường liên kết đều có thể xem".`);
+  }
+  const contentType = resp.headers.get('content-type') || '';
+  if (contentType.includes('text/html')) {
+    throw new Error('Google Sheet đang ở chế độ riêng tư (trả về trang đăng nhập). Vui lòng bật quyền "Anyone with the link can view".');
+  }
+  return Buffer.from(await resp.arrayBuffer());
+}
+
+async function syncUnifiedGoogleSheet(sheetUrl, user = SYSTEM_USER, { defaultMonth = '', recentDays = 0 } = {}) {
+  const buf = await fetchGoogleSheetXlsxBuffer(sheetUrl);
+  const targetMonth = defaultMonth || getTodayISO().slice(0, 7);
+  const summaryParts = [];
+  let hrOtStats = null;
+
+  // 1. Process Master / Daily / OT_Plan / NhanSu / GioOT via hrOtExcel
+  const { importHrOtWorkbook, formatImportSummary } = require('./hrOtExcel');
+  try {
+    hrOtStats = await importHrOtWorkbook(buf, user.username || 'gsheet_sync', targetMonth);
+    if (hrOtStats && hrOtStats.sheetsProcessed && hrOtStats.sheetsProcessed.length > 0) {
+      summaryParts.push(formatImportSummary(hrOtStats));
+    }
+  } catch (err) {
+    if (!/Không nhận diện được sheet/i.test(err.message)) throw err;
+  }
+
+  // 2. Process additional sheets (Standards / Plan / Actual) in the same workbook
+  const sheets = await readWorkbookSheets(buf, 'GoogleSheet.xlsx');
+
+  const standardsSheets = sheets.filter((s) => {
+    const name = s.sheetName.toLowerCase();
+    if (/standard|danh_muc|danh muc|danh mục|tieu_chuan|tiêu chuẩn/.test(name)) return true;
+    // Also enrich unit_price / profit_margin_pct if Master sheet includes them
+    if (/master/.test(name) && hasAnyColumn(s.headers, COLS.unitPrice)) return true;
+    return false;
+  });
+  if (standardsSheets.length > 0) {
+    const stdRes = importStandardsRecords(standardsSheets, user);
+    if (stdRes.updatedCount > 0) summaryParts.push(stdRes.message);
+  }
+
+  const planSheets = sheets.filter((s) => {
+    const name = s.sheetName.toLowerCase();
+    if (/ot_plan|ot plan/.test(name)) return false;
+    if (/plan|ke_hoach|ke hoach|kế hoạch|nam_truoc|nam truoc|năm trước|^kh[_ ]|^nt[_ ]/.test(name)) return true;
+    return (
+      hasAnyColumn(s.headers, COLS.planMeals) ||
+      hasAnyColumn(s.headers, COLS.planRevenue) ||
+      hasAnyColumn(s.headers, COLS.lyMeals) ||
+      hasAnyColumn(s.headers, COLS.lyRevenue)
+    );
+  });
+  if (planSheets.length > 0) {
+    const planRes = importPlanRecords(planSheets, user, { fallbackMonth: targetMonth });
+    if (planRes.count > 0) summaryParts.push(planRes.message);
+  }
+
+  const actualSheets = sheets.filter((s) => {
+    const name = s.sheetName.toLowerCase();
+    if (/actual|thuc_te|thuc te|thực tế|^tt[_ ]/.test(name)) return true;
+    return hasAnyColumn(s.headers, COLS.actualMeals) || hasAnyColumn(s.headers, COLS.actualRevenue);
+  });
+  if (actualSheets.length > 0) {
+    const actRes = importActualRecords(actualSheets, user, {
+      fallbackMonth: targetMonth,
+      recentDays,
+    });
+    if (actRes.count > 0) summaryParts.push(actRes.message);
+  }
+
+  if (summaryParts.length === 0) {
+    throw new Error('Không tìm thấy sheet dữ liệu hợp lệ (Master, Daily, OT_Plan, Kế hoạch, Thực tế hoặc Danh mục Bếp).');
+  }
+
+  return {
+    stats: hrOtStats,
+    message: summaryParts.join(' | '),
+  };
+}
+
 async function runDataSync(id, user = SYSTEM_USER) {
   const cfg = db.prepare('SELECT * FROM data_sync_configs WHERE id = ?').get(id);
   if (!cfg) throw new Error('Không tìm thấy cấu hình đồng bộ.');
   try {
+    if (id === 'unified') {
+      const result = await syncUnifiedGoogleSheet(cfg.sheet_url, user, {
+        recentDays: Number(cfg.recent_days) || 0,
+      });
+      setSyncStatus(id, 'success', result.message);
+      return result;
+    }
+    if (id === 'hr_ot') {
+      const { syncHrOtFromGoogleSheet } = require('./hrOtExcel');
+      const { stats, message } = await syncHrOtFromGoogleSheet(
+        cfg.sheet_url,
+        user.username || 'gsheet_sync',
+        getTodayISO().slice(0, 7)
+      );
+      setSyncStatus(id, 'success', message);
+      return { stats, message };
+    }
     const table = await fetchGoogleSheetRecords(cfg.sheet_url);
+    if (id === 'standards') {
+      const result = importStandardsRecords(table, user);
+      setSyncStatus(id, 'success', result.message);
+      return result;
+    }
     const result =
       id === 'plan'
         ? importPlanRecords(table, user)
@@ -406,4 +601,12 @@ function startDataAutoSync() {
   }, 60 * 1000);
 }
 
-module.exports = { COLS, importPlanRecords, importActualRecords, runDataSync, startDataAutoSync };
+module.exports = {
+  COLS,
+  importPlanRecords,
+  importActualRecords,
+  importStandardsRecords,
+  syncUnifiedGoogleSheet,
+  runDataSync,
+  startDataAutoSync,
+};
