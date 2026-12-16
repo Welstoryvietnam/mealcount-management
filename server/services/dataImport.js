@@ -1,6 +1,7 @@
+const ExcelJS = require('exceljs');
 const { db } = require('../db');
 const { canAccessLocation } = require('../auth');
-const { pick, hasAnyColumn, toISODate, toNumber, fetchGoogleSheetRecords, readWorkbookSheets } = require('../utils/importer');
+const { pick, hasAnyColumn, toISODate, toNumber, fetchGoogleSheetRecords, readWorkbookSheets, extractSheetsFromWorkbook } = require('../utils/importer');
 const { getTodayISO, shiftDateISO } = require('../utils/calculations');
 
 const COLS = {
@@ -474,6 +475,9 @@ async function fetchGoogleSheetXlsxBuffer(sheetUrl) {
 
 async function syncUnifiedGoogleSheet(sheetUrl, user = SYSTEM_USER, { defaultMonth = '', recentDays = 0 } = {}) {
   const buf = await fetchGoogleSheetXlsxBuffer(sheetUrl);
+  const wb = new ExcelJS.Workbook();
+  await wb.xlsx.load(buf);
+
   const targetMonth = defaultMonth || getTodayISO().slice(0, 7);
   const summaryParts = [];
   let hrOtStats = null;
@@ -481,7 +485,7 @@ async function syncUnifiedGoogleSheet(sheetUrl, user = SYSTEM_USER, { defaultMon
   // 1. Process Master / Daily / OT_Plan / NhanSu / GioOT via hrOtExcel
   const { importHrOtWorkbook, formatImportSummary } = require('./hrOtExcel');
   try {
-    hrOtStats = await importHrOtWorkbook(buf, user.username || 'gsheet_sync', targetMonth);
+    hrOtStats = await importHrOtWorkbook(wb, user.username || 'gsheet_sync', targetMonth);
     if (hrOtStats && hrOtStats.sheetsProcessed && hrOtStats.sheetsProcessed.length > 0) {
       summaryParts.push(formatImportSummary(hrOtStats));
     }
@@ -489,8 +493,8 @@ async function syncUnifiedGoogleSheet(sheetUrl, user = SYSTEM_USER, { defaultMon
     if (!/Không nhận diện được sheet/i.test(err.message)) throw err;
   }
 
-  // 2. Process additional sheets (Standards / Plan / Actual) in the same workbook
-  const sheets = await readWorkbookSheets(buf, 'GoogleSheet.xlsx');
+  // 2. Process additional sheets (Standards / Plan / Actual) from the same parsed workbook
+  const sheets = extractSheetsFromWorkbook(wb);
 
   const standardsSheets = sheets.filter((s) => {
     const name = s.sheetName.toLowerCase();
@@ -533,8 +537,25 @@ async function syncUnifiedGoogleSheet(sheetUrl, user = SYSTEM_USER, { defaultMon
     if (actRes.count > 0) summaryParts.push(actRes.message);
   }
 
+  // Fallback: handle wide date-matrix sheets even if tab is named Sheet1 / Trang tính1
   if (summaryParts.length === 0) {
-    throw new Error('Không tìm thấy sheet dữ liệu hợp lệ (Master, Daily, OT_Plan, Kế hoạch, Thực tế hoặc Danh mục Bếp).');
+    const matrixSheets = sheets.filter((s) => {
+      if (/^(master|daily|ot_plan|nhan.?su|staff|ot|overtime)$/i.test(s.sheetName.trim())) return false;
+      const hasId = hasAnyColumn(s.headers, COLS.code) || hasAnyColumn(s.headers, COLS.locationName);
+      return hasId && detectDateColumns(s.headers, targetMonth).length > 0;
+    });
+    if (matrixSheets.length > 0) {
+      const actRes = importActualRecords(matrixSheets, user, {
+        fallbackMonth: targetMonth,
+        recentDays,
+      });
+      if (actRes.count > 0) summaryParts.push(actRes.message);
+    }
+  }
+
+  if (summaryParts.length === 0) {
+    const foundNames = wb.worksheets.map((w) => w.name).join(', ') || '(trống)';
+    throw new Error(`Không tìm thấy sheet dữ liệu hợp lệ (Master, Daily, OT_Plan, Kế hoạch, Thực tế hoặc Danh mục Bếp). Các sheet hiện có: ${foundNames}.`);
   }
 
   return {
@@ -584,18 +605,24 @@ async function runDataSync(id, user = SYSTEM_USER) {
   }
 }
 
+const activeAutoSyncs = new Set();
+
 function startDataAutoSync() {
   setInterval(async () => {
     const cfgs = db.prepare('SELECT * FROM data_sync_configs WHERE auto_sync_enabled = 1 AND sheet_url != ?').all('');
     for (const cfg of cfgs) {
+      if (activeAutoSyncs.has(cfg.id)) continue;
       const intervalMs = Math.max(5, Number(cfg.sync_interval_minutes) || 60) * 60 * 1000;
       const last = cfg.last_sync_at ? new Date(cfg.last_sync_at.replace(' ', 'T')).getTime() : 0;
       if (Date.now() - last < intervalMs) continue;
+      activeAutoSyncs.add(cfg.id);
       try {
         await runDataSync(cfg.id);
         console.log(`[DataAutoSync] ${cfg.id}: OK`);
       } catch (err) {
         console.error(`[DataAutoSync] ${cfg.id}:`, err.message);
+      } finally {
+        activeAutoSyncs.delete(cfg.id);
       }
     }
   }, 60 * 1000);

@@ -75,28 +75,48 @@ async function readTabularFile(buffer, filename = '') {
   return sheets[0] || { sheetName: 'Sheet1', headers: [], records: [] };
 }
 
-async function readWorkbookSheets(buffer, filename = '') {
-  if (/\.csv$/i.test(filename)) {
-    return [rowsToObjects(parseCSV(buffer.toString('utf8').replace(/^\uFEFF/, '')), filename)];
-  }
-  const wb = new ExcelJS.Workbook();
-  await wb.xlsx.load(buffer);
+function extractSheetsFromWorkbook(wb) {
   const result = [];
   for (const ws of wb.worksheets) {
-    if (/huongdan|hướng dẫn|guide/i.test(ws.name)) continue;
+    if (/huongdan|huong_dan|hướng dẫn|guide/i.test(ws.name)) continue;
     const raw = [];
+    let maxCol = 0;
     ws.eachRow({ includeEmpty: false }, (row) => {
-      const vals = [];
-      row.values.forEach((v, idx) => {
-        if (idx > 0) vals[idx - 1] = cellToValue(v);
-      });
-      raw.push(Array.from(vals, (v) => (v === undefined ? '' : v)));
+      if (raw.length === 0) {
+        const cap = Math.min(row.cellCount || 0, 500);
+        const vals = [];
+        for (let c = 1; c <= cap; c++) {
+          vals.push(cellToValue(row.getCell(c).value));
+        }
+        while (vals.length > 0 && (vals[vals.length - 1] === '' || vals[vals.length - 1] === null || vals[vals.length - 1] === undefined)) {
+          vals.pop();
+        }
+        if (vals.length > 0) {
+          maxCol = vals.length;
+          raw.push(vals);
+        }
+      } else {
+        const vals = [];
+        for (let c = 1; c <= maxCol; c++) {
+          vals.push(cellToValue(row.getCell(c).value));
+        }
+        raw.push(vals);
+      }
     });
     if (raw.length >= 2) {
       result.push(rowsToObjects(raw, ws.name));
     }
   }
   return result;
+}
+
+async function readWorkbookSheets(buffer, filename = '') {
+  if (/\.csv$/i.test(filename)) {
+    return [rowsToObjects(parseCSV(buffer.toString('utf8').replace(/^\uFEFF/, '')), filename)];
+  }
+  const wb = new ExcelJS.Workbook();
+  await wb.xlsx.load(buffer);
+  return extractSheetsFromWorkbook(wb);
 }
 
 function normalizeGoogleSheetCsvUrl(rawUrl) {
@@ -207,6 +227,7 @@ function toNumber(val) {
 module.exports = {
   parseCSV,
   readTabularFile,
+  extractSheetsFromWorkbook,
   readWorkbookSheets,
   fetchGoogleSheetRecords,
   normalizeGoogleSheetCsvUrl,

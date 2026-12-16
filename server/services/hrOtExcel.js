@@ -116,38 +116,43 @@ async function buildHrOtTemplateWorkbook(refDate) {
   return wb.xlsx.writeBuffer();
 }
 
-async function importHrOtWorkbook(buffer, username, defaultMonth) {
-  if (!buffer || buffer.length < 4) {
-    throw new Error('File Excel trống hoặc không đọc được dữ liệu.');
-  }
+async function importHrOtWorkbook(bufferOrWb, username, defaultMonth) {
+  let wb;
+  if (bufferOrWb instanceof ExcelJS.Workbook) {
+    wb = bufferOrWb;
+  } else {
+    if (!bufferOrWb || bufferOrWb.length < 4) {
+      throw new Error('File Excel trống hoặc không đọc được dữ liệu.');
+    }
 
-  const magic4 = buffer.slice(0, 4).toString('hex').toLowerCase();
-  const magic8 = buffer.slice(0, 8).toString('hex').toLowerCase();
+    const magic4 = bufferOrWb.slice(0, 4).toString('hex').toLowerCase();
+    const magic8 = bufferOrWb.slice(0, 8).toString('hex').toLowerCase();
 
-  // OLE2 Compound File (D0 CF 11 E0 A1 B1 1A E1): encrypted/DRM-protected .xlsx or legacy .xls
-  if (magic8 === 'd0cf11e0a1b11ae1') {
-    throw new Error(
-      'File đang bị mã hóa/đặt mật khẩu (hoặc nhãn bảo mật DRM của công ty) hoặc là file .xls cũ. Vui lòng mở bằng Excel → bỏ mật khẩu / chuyển nhãn không mã hóa → Save As thành "Excel Workbook (*.xlsx)" rồi nạp lại.'
-    );
-  }
-
-  // Valid .xlsx is a ZIP archive starting with PK\x03\x04 (504b0304)
-  if (magic4 !== '504b0304') {
-    throw new Error(
-      `File không đúng định dạng Excel Workbook (.xlsx) chuẩn (header: ${magic4}). Vui lòng mở bằng Excel và Save As thành "Excel Workbook (*.xlsx)".`
-    );
-  }
-
-  const wb = new ExcelJS.Workbook();
-  try {
-    await wb.xlsx.load(buffer);
-  } catch (err) {
-    if (String(err?.message || '').includes('end of central directory')) {
+    // OLE2 Compound File (D0 CF 11 E0 A1 B1 1A E1): encrypted/DRM-protected .xlsx or legacy .xls
+    if (magic8 === 'd0cf11e0a1b11ae1') {
       throw new Error(
-        'File .xlsx bị hỏng cấu trúc ZIP hoặc chưa lưu hoàn tất (có thể đang mở/đồng bộ OneDrive hoặc lưu từ công cụ khác). Vui lòng mở lại bằng Microsoft Excel, chọn Save As → "Excel Workbook (*.xlsx)" và thử nạp lại.'
+        'File đang bị mã hóa/đặt mật khẩu (hoặc nhãn bảo mật DRM của công ty) hoặc là file .xls cũ. Vui lòng mở bằng Excel → bỏ mật khẩu / chuyển nhãn không mã hóa → Save As thành "Excel Workbook (*.xlsx)" rồi nạp lại.'
       );
     }
-    throw err;
+
+    // Valid .xlsx is a ZIP archive starting with PK\x03\x04 (504b0304)
+    if (magic4 !== '504b0304') {
+      throw new Error(
+        `File không đúng định dạng Excel Workbook (.xlsx) chuẩn (header: ${magic4}). Vui lòng mở bằng Excel và Save As thành "Excel Workbook (*.xlsx)".`
+      );
+    }
+
+    wb = new ExcelJS.Workbook();
+    try {
+      await wb.xlsx.load(bufferOrWb);
+    } catch (err) {
+      if (String(err?.message || '').includes('end of central directory')) {
+        throw new Error(
+          'File .xlsx bị hỏng cấu trúc ZIP hoặc chưa lưu hoàn tất (có thể đang mở/đồng bộ OneDrive hoặc lưu từ công cụ khác). Vui lòng mở lại bằng Microsoft Excel, chọn Save As → "Excel Workbook (*.xlsx)" và thử nạp lại.'
+        );
+      }
+      throw err;
+    }
   }
 
   const locs = db.prepare('SELECT code_number, location_name FROM locations WHERE is_active = 1').all();
@@ -246,15 +251,16 @@ async function importHrOtWorkbook(buffer, username, defaultMonth) {
 
   function classifySheet(sheetName, headers) {
     const n = normalizeKey(sheetName);
+    if (/HUONGDAN|HUONG_DAN|HUONG DAN|GUIDE/.test(n)) return null;
     if (n === 'MASTER' || n.includes('MASTER')) return 'master';
     if (n === 'DAILY' || n.includes('DAILY')) return 'daily';
-    if (n === 'OT_PLAN' || n.includes('PLAN') || n.includes('KEHOACH') || n.includes('KE HOACH') || n.includes('KẾ HOẠCH')) return 'plan';
+    if (n === 'OT_PLAN' || n.includes('OT_PLAN') || n.includes('OT PLAN')) return 'plan';
     if (n.includes('NHANSU') || n.includes('NHAN SU') || n.includes('NHÂN SỰ') || n.includes('HEADCOUNT') || n.includes('STAFF')) return 'staff';
-    if (n.includes('OT') || n.includes('OVERTIME')) return 'ot';
+    if (n === 'OT' || n.includes('OVERTIME') || /\bOT\b/.test(n)) return 'ot';
     const hJoin = headers.map((h) => normalizeKey(h)).join('|');
     if (hJoin.includes('MEALS') && hJoin.includes('STAFF')) return 'daily';
     if (hJoin.includes('GROUP') && hJoin.includes('INDUSTRY')) return 'master';
-    if ((hJoin.includes('VALUE') || hJoin.includes('PLAN_OT')) && !hJoin.includes('DATE') && !hJoin.includes('NGAY')) return 'plan';
+    if (hJoin.includes('PLAN_OT') && !hJoin.includes('DATE') && !hJoin.includes('NGAY')) return 'plan';
     return null;
   }
 
@@ -263,10 +269,15 @@ async function importHrOtWorkbook(buffer, username, defaultMonth) {
     for (const ws of wb.worksheets) {
       if (ws.rowCount < 2) continue;
       const headerRow = ws.getRow(1);
+      const headerCap = Math.min(headerRow.cellCount || 0, 500);
       const headers = [];
-      for (let c = 1; c <= headerRow.cellCount; c++) {
+      for (let c = 1; c <= headerCap; c++) {
         headers.push(cellVal(headerRow.getCell(c)));
       }
+      while (headers.length > 0 && (headers[headers.length - 1] === null || headers[headers.length - 1] === undefined || headers[headers.length - 1] === '')) {
+        headers.pop();
+      }
+      if (headers.length === 0) continue;
       const kind = classifySheet(ws.name, headers);
       if (!kind) continue;
       stats.sheetsProcessed.push(`${ws.name} (${kind})`);
@@ -325,15 +336,15 @@ async function importHrOtWorkbook(buffer, username, defaultMonth) {
         siteCol = 1;
       }
 
-      for (let r = 2; r <= ws.rowCount; r++) {
-        const row = ws.getRow(r);
+      ws.eachRow({ includeEmpty: false }, (row, r) => {
+        if (r === 1) return;
         const rowVals = [];
         for (let c = 1; c <= headers.length; c++) rowVals.push(cellVal(row.getCell(c)));
-        if (isExampleRow(rowVals)) continue; // Skip (VD) example rows
+        if (isExampleRow(rowVals)) return; // Skip (VD) example rows
 
         const cVal = codeCol > 0 ? cellVal(row.getCell(codeCol)) : null;
         const sVal = siteCol > 0 ? cellVal(row.getCell(siteCol)) : null;
-        if (!cVal && !sVal) continue;
+        if (!cVal && !sVal) return;
 
         if (kind === 'master') {
           const siteName = String(sVal || cVal).trim();
@@ -353,18 +364,18 @@ async function importHrOtWorkbook(buffer, username, defaultMonth) {
             byName.set(normalizeKey(siteName), code);
           }
           stats.masterRows++;
-          continue;
+          return;
         }
 
         const code = resolveCode(cVal, sVal);
         if (!code) {
           unmatchedSet.add(String(sVal || cVal).trim());
-          continue;
+          return;
         }
 
         if (kind === 'daily') {
           const dIso = dateCol > 0 ? parseExcelDateToISO(cellVal(row.getCell(dateCol))) : null;
-          if (!dIso) continue;
+          if (!dIso) return;
           const mRaw = mealsCol > 0 ? cellVal(row.getCell(mealsCol)) : null;
           const sRaw = staffCol > 0 ? cellVal(row.getCell(staffCol)) : null;
           const oRaw = otCol > 0 ? cellVal(row.getCell(otCol)) : null;
@@ -392,9 +403,9 @@ async function importHrOtWorkbook(buffer, username, defaultMonth) {
         } else if (kind === 'plan') {
           const valIdx = valueCol > 0 ? valueCol : headers.length;
           const rawNum = cellVal(row.getCell(valIdx));
-          if (rawNum === null || rawNum === undefined || rawNum === '') continue;
+          if (rawNum === null || rawNum === undefined || rawNum === '') return;
           const num = Number(String(rawNum).replace(/,/g, ''));
-          if (!Number.isFinite(num)) continue;
+          if (!Number.isFinite(num)) return;
           const mVal = monthCol > 0 ? parseMonthStr(cellVal(row.getCell(monthCol)), defaultMonth) : defaultMonth;
           upsertPlan.run(code, mVal, Math.max(0, num), username);
           stats.planRows++;
@@ -415,9 +426,9 @@ async function importHrOtWorkbook(buffer, username, defaultMonth) {
         } else if (dateCol > 0 && valueCol > 0) {
           const dIso = parseExcelDateToISO(cellVal(row.getCell(dateCol)));
           const rawNum = cellVal(row.getCell(valueCol));
-          if (!dIso || rawNum === null || rawNum === undefined || rawNum === '') continue;
+          if (!dIso || rawNum === null || rawNum === undefined || rawNum === '') return;
           const num = Number(String(rawNum).replace(/,/g, ''));
-          if (!Number.isFinite(num)) continue;
+          if (!Number.isFinite(num)) return;
           if (kind === 'staff') {
             upsertStaff.run(code, dIso, Math.max(0, num), username);
             stats.staffRows++;
@@ -426,7 +437,7 @@ async function importHrOtWorkbook(buffer, username, defaultMonth) {
             stats.otRows++;
           }
         }
-      }
+      });
     }
     db.exec('COMMIT');
   } catch (err) {
