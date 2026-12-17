@@ -514,10 +514,10 @@ export default function Dashboard1Page() {
               </div>
             </div>
 
-            {/* Section 5: 2 Industry groups ('Điện thoại' top, 'Khác' bottom), full width & height of Section 5 */}
-            <div className="flex flex-col h-full">
+            {/* Section 5: 2 Industry groups ('Điện thoại' top, 'Khác' bottom), matched to Section 4 height */}
+            <div className="flex flex-col">
               <SectionHeading>{t('mcS5Title')}</SectionHeading>
-              <div className="flex flex-col gap-2 flex-1">
+              <div className="flex flex-col gap-2">
                 {(s1Data?.industryTrends || []).map((it) => {
                   const warnCnt = it.warnCount ?? (s1Data?.sites || []).filter(
                     (s) => s.industry === it.industry && s.alertLevel !== 'stable'
@@ -525,7 +525,7 @@ export default function Dashboard1Page() {
                   return (
                     <div
                       key={it.industry}
-                      className="border border-[#e6e9f2] rounded-md p-2 flex flex-col bg-white flex-1"
+                      className="border border-[#e6e9f2] rounded-md p-1.5 flex flex-col bg-white"
                     >
                       <div className="flex items-center justify-between gap-1 mb-1">
                         <div className="flex items-center gap-1 min-w-0">
@@ -553,12 +553,12 @@ export default function Dashboard1Page() {
                           {warnCnt > 0 ? ` (${warnCnt})` : ''}
                         </button>
                       </div>
-                      <div className="flex-1 min-h-[195px]">
+                      <div className="h-[225px]">
                         <FourLaneChart
                           points={it.points}
                           labels={fourLabels}
-                          small
-                          height={210}
+                          small={false}
+                          height={225}
                           periodPrefix={trendPrefixStr}
                           formatLabel={trendLabelFmt}
                           partialNote={t('mcPartialPeriodNote')}
