@@ -179,6 +179,9 @@ function initSchema() {
       WHERE actual_revenue IS NULL
     `);
   }
+  if (!mealCols.includes('weeknum')) {
+    db.exec('ALTER TABLE daily_meals ADD COLUMN weeknum INTEGER;');
+  }
 
   // Safe migration for locations AM & Org columns
   const locCols = db.prepare('PRAGMA table_info(locations)').all().map((c) => c.name);

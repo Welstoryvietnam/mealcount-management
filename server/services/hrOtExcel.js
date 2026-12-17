@@ -187,10 +187,11 @@ async function importHrOtWorkbook(bufferOrWb, username, defaultMonth) {
   `);
 
   const upsertMeals = db.prepare(`
-    INSERT INTO daily_meals (code_number, date, actual_meals, actual_revenue, updated_by, updated_at)
-    VALUES (?, ?, ?, 0, ?, datetime('now', 'localtime'))
+    INSERT INTO daily_meals (code_number, date, actual_meals, actual_revenue, weeknum, updated_by, updated_at)
+    VALUES (?, ?, ?, 0, ?, ?, datetime('now', 'localtime'))
     ON CONFLICT(code_number, date) DO UPDATE SET
       actual_meals = excluded.actual_meals,
+      weeknum = COALESCE(excluded.weeknum, daily_meals.weeknum),
       updated_by = excluded.updated_by,
       updated_at = datetime('now', 'localtime')
   `);
@@ -311,6 +312,7 @@ async function importHrOtWorkbook(bufferOrWb, username, defaultMonth) {
       let mealsCol = -1;
       let staffCol = -1;
       let otCol = -1;
+      let weeknumCol = -1;
       const dateColumns = [];
 
       headers.forEach((h, i) => {
@@ -343,6 +345,8 @@ async function importHrOtWorkbook(bufferOrWb, username, defaultMonth) {
           staffCol = colIdx;
         } else if (hn === 'OT') {
           otCol = colIdx;
+        } else if (hn === 'WEEKNUM' || hn === 'WEEK_NUM' || hn === 'WEEK' || hn === 'TUAN' || hn === 'TUẦN') {
+          weeknumCol = colIdx;
         } else if (hn === 'VALUE' || hn === 'PLAN' || hn === 'PLAN_OT' || hn === 'HEADCOUNT' || hn === 'GIA TRI' || hn === 'GIÁ TRỊ') {
           valueCol = colIdx;
         }
@@ -398,11 +402,14 @@ async function importHrOtWorkbook(bufferOrWb, username, defaultMonth) {
           const mRaw = mealsCol > 0 ? cellVal(row.getCell(mealsCol)) : null;
           const sRaw = staffCol > 0 ? cellVal(row.getCell(staffCol)) : null;
           const oRaw = otCol > 0 ? cellVal(row.getCell(otCol)) : null;
+          const wRaw = weeknumCol > 0 ? cellVal(row.getCell(weeknumCol)) : null;
+          const wParsed = wRaw !== null && wRaw !== undefined && wRaw !== '' ? Number(String(wRaw).replace(/,/g, '')) : null;
+          const wNum = Number.isFinite(wParsed) && wParsed > 0 ? Math.round(wParsed) : null;
 
           if (mRaw !== null && mRaw !== undefined && mRaw !== '') {
             const mNum = Number(String(mRaw).replace(/,/g, ''));
             if (Number.isFinite(mNum)) {
-              upsertMeals.run(code, dIso, Math.max(0, Math.round(mNum)), username);
+              upsertMeals.run(code, dIso, Math.max(0, Math.round(mNum)), wNum, username);
               stats.mealRows++;
             }
           }

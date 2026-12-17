@@ -198,6 +198,23 @@ function getMondayOfWeek(iso) {
   return shiftDateISO(iso, diff);
 }
 
+function loadDateWeeknumMap(startDate, endDate) {
+  const rows = db
+    .prepare(
+      `SELECT date, MAX(weeknum) AS weeknum
+       FROM daily_meals
+       WHERE date BETWEEN ? AND ? AND weeknum IS NOT NULL
+       GROUP BY date
+       ORDER BY date`
+    )
+    .all(startDate, endDate);
+  const map = new Map();
+  for (const r of rows) {
+    if (r.weeknum != null) map.set(r.date, Number(r.weeknum));
+  }
+  return map;
+}
+
 /**
  * SCREEN 1: Meals, Headcount, OT & Alerts (Sections 1 -> 6)
  */
@@ -210,29 +227,53 @@ function computeHrOtAlerts({ userLocations, period = 'day', refDate, groupAb = '
   const scopedLocs = filterLocations(userLocations, { groupAb, block, industry });
   const codes = scopedLocs.map((l) => l.code_number);
 
-  // Rolling comparison windows (Rule 2 & Rule 6.4):
-  // day: targetDate vs targetDate - 1
-  // week: last 7 days vs previous 7 days
-  // month: last 30 days vs previous 30 days
+  const yearStart = `${targetDate.slice(0, 4)}-01-01`;
+  const dateWeekMap = period === 'week' ? loadDateWeeknumMap(yearStart, targetDate) : new Map();
+  const weekDatesMap = new Map();
+  let currWeeknum = null;
+  if (period === 'week' && dateWeekMap.size > 0) {
+    for (const [d, wn] of dateWeekMap.entries()) {
+      if (!weekDatesMap.has(wn)) weekDatesMap.set(wn, []);
+      weekDatesMap.get(wn).push(d);
+    }
+    currWeeknum = dateWeekMap.get(targetDate) || null;
+    if (currWeeknum === null) {
+      const sortedDates = [...dateWeekMap.keys()].sort();
+      if (sortedDates.length > 0) currWeeknum = dateWeekMap.get(sortedDates[sortedDates.length - 1]);
+    }
+  }
+
   let currStart = targetDate;
   let currEnd = targetDate;
   let prevStart = shiftDateISO(targetDate, -1);
   let prevEnd = prevStart;
+  let currDatesOverride = null;
+  let prevDatesOverride = null;
 
   if (period === 'week') {
-    currStart = shiftDateISO(targetDate, -6);
-    currEnd = targetDate;
-    prevStart = shiftDateISO(targetDate, -13);
-    prevEnd = shiftDateISO(targetDate, -7);
+    if (currWeeknum !== null && weekDatesMap.has(currWeeknum)) {
+      currDatesOverride = weekDatesMap.get(currWeeknum);
+      prevDatesOverride = weekDatesMap.get(currWeeknum - 1) || [];
+      currStart = currDatesOverride[0];
+      currEnd = currDatesOverride[currDatesOverride.length - 1];
+      prevStart = prevDatesOverride.length > 0 ? prevDatesOverride[0] : currStart;
+      prevEnd = prevDatesOverride.length > 0 ? prevDatesOverride[prevDatesOverride.length - 1] : currStart;
+    } else {
+      currStart = shiftDateISO(targetDate, -6);
+      currEnd = targetDate;
+      prevStart = shiftDateISO(targetDate, -13);
+      prevEnd = shiftDateISO(targetDate, -7);
+    }
   } else if (period === 'month') {
-    currStart = shiftDateISO(targetDate, -29);
+    const currMonth = targetDate.slice(0, 7);
+    const prevMonth = prevMonthISO(currMonth);
+    currStart = `${currMonth}-01`;
     currEnd = targetDate;
-    prevStart = shiftDateISO(targetDate, -59);
-    prevEnd = shiftDateISO(targetDate, -30);
+    prevStart = `${prevMonth}-01`;
+    prevEnd = `${prevMonth}-${String(monthDaysCount(prevMonth)).padStart(2, '0')}`;
   }
 
   const trend30Start = shiftDateISO(targetDate, -29);
-  const yearStart = `${targetDate.slice(0, 4)}-01-01`;
   let queryStart = prevStart < trend30Start ? prevStart : trend30Start;
   if (period !== 'day' && yearStart < queryStart) queryStart = yearStart;
 
@@ -240,8 +281,8 @@ function computeHrOtAlerts({ userLocations, period = 'day', refDate, groupAb = '
   const allUserCodes = userLocations.map((l) => l.code_number);
   const dailyMap = loadDailyDataMap(allUserCodes, queryStart, targetDate);
 
-  const currDates = listDates(currStart, currEnd);
-  const prevDates = listDates(prevStart, prevEnd);
+  const currDates = currDatesOverride || listDates(currStart, currEnd);
+  const prevDates = prevDatesOverride || listDates(prevStart, prevEnd);
 
   // Helper to compute site metrics in a date range
   function siteMetricsInRange(code, dates) {
@@ -480,6 +521,79 @@ function computeHrOtAlerts({ userLocations, period = 'day', refDate, groupAb = '
     }
 
     if (period === 'week') {
+      if (weekDatesMap.size > 0 && currWeeknum !== null) {
+        const out = [];
+        for (let w = 1; w <= currWeeknum; w++) {
+          const dates = weekDatesMap.get(w) || [];
+          if (dates.length === 0) continue;
+          const isPartial = w === currWeeknum && dates.length < 7;
+          let wdMeals = 0;
+          let wdMealDays = 0;
+          let wdStaff = 0;
+          let wdStaffDays = 0;
+          let anyMeals = 0;
+          let anyMealDays = 0;
+          let anyStaff = 0;
+          let anyStaffDays = 0;
+          let totalOt = 0;
+
+          for (const d of dates) {
+            let dayM = 0;
+            let dayS = 0;
+            let dayO = 0;
+            for (const c of locCodes) {
+              const rec = dailyMap.get(`${c}:${d}`);
+              if (rec) {
+                dayM += rec.meals;
+                dayS += rec.headcount;
+                dayO += rec.ot;
+              }
+            }
+            totalOt += dayO;
+            if (dayM > 0) {
+              anyMeals += dayM;
+              anyMealDays++;
+            }
+            if (dayS > 0) {
+              anyStaff += dayS;
+              anyStaffDays++;
+            }
+            if (isWeekday(d)) {
+              if (dayM > 0) {
+                wdMeals += dayM;
+                wdMealDays++;
+              }
+              if (dayS > 0) {
+                wdStaff += dayS;
+                wdStaffDays++;
+              }
+            }
+          }
+
+          const avgMeals = wdMealDays > 0
+            ? Math.round(wdMeals / wdMealDays)
+            : anyMealDays > 0
+              ? Math.round(anyMeals / anyMealDays)
+              : 0;
+          const avgStaff = wdStaffDays > 0
+            ? Math.round(wdStaff / wdStaffDays)
+            : anyStaffDays > 0
+              ? Math.round(anyStaff / anyStaffDays)
+              : 0;
+
+          out.push({
+            date: dates[dates.length - 1],
+            label: `T${w}${isPartial ? '*' : ''}`,
+            meals: avgMeals,
+            headcount: avgStaff,
+            otHours: round1(totalOt),
+            efficiency: avgStaff > 0 ? round1(avgMeals / avgStaff) : 0,
+            isPartial,
+          });
+        }
+        return out;
+      }
+
       const out = [];
       let w = 1;
       let wStart = yearStart;
@@ -742,16 +856,14 @@ function computeHrOtAlerts({ userLocations, period = 'day', refDate, groupAb = '
     };
   });
 
-  // Section 5: Trends by industry group (Rule 6.3: IGNORE industry filter to always show all industries)
+  // Section 5: Trends by industry group (2 canonical groups: 'Điện thoại' on top, 'Khác' below)
   const sec5Locs = filterLocations(userLocations, { groupAb, block, industry: 'ALL' });
   const sec5Sites = sec5Locs.map(computeSiteSummary);
-  const activeIndustries = [...new Set(sec5Locs.map((l) => l.industry || 'Khác'))].sort((a, b) =>
-    a.localeCompare(b, 'vi')
-  );
-  const industryTrends = activeIndustries.map((ind) => {
-    const iLocs = sec5Locs.filter((l) => (l.industry || 'Khác') === ind);
+  const normIndustry = (raw) => (String(raw || '').trim() === 'Điện thoại' ? 'Điện thoại' : 'Khác');
+  const industryTrends = ['Điện thoại', 'Khác'].map((ind) => {
+    const iLocs = sec5Locs.filter((l) => normIndustry(l.industry) === ind);
     const iCodes = iLocs.map((l) => l.code_number);
-    const iSites = sec5Sites.filter((s) => s.industry === ind);
+    const iSites = sec5Sites.filter((s) => normIndustry(s.industry) === ind);
     const iCurr = iSites.reduce((s, r) => s + r.meals.curr, 0);
     const iPrev = iSites.reduce((s, r) => s + r.meals.prev, 0);
 
@@ -787,7 +899,7 @@ function computeHrOtAlerts({ userLocations, period = 'day', refDate, groupAb = '
     },
     blockTrends,
     industryTrends,
-    sites,
+    sites: sites.filter((s) => s.meals.curr > 0),
   };
 }
 
@@ -1036,26 +1148,50 @@ function computeOtForecast({ userLocations, refDate, groupAb = 'ALL', block = 'A
     currMonthLabel: `T${Number(currMonth.slice(5, 7))}`,
   };
 
-  // Section 6: Monthly trend (Headcount, OT, Efficiency across last 6 months) — All + per block
+  // Section 7 (formerly 6): Monthly trend (Headcount, OT, Efficiency from T1 to current month)
   function buildMonthlySeries(locSubset) {
     return trendMonths.map((ym) => {
-      let sumMeals = 0;
-      let sumStaff = 0;
-      let sumOt = 0;
-      for (const loc of locSubset) {
-        const ms = siteMonthStats(loc.code_number, ym);
-        sumMeals += ms.avgWdMeals;
-        sumStaff += ms.avgWdStaff;
-        sumOt += ms.totalOt;
+      const dates = monthDatesMap.get(ym) || [];
+      let wdTotalMeals = 0;
+      let wdMealDays = 0;
+      let wdTotalStaff = 0;
+      let wdStaffDays = 0;
+      let totalOt = 0;
+
+      for (const d of dates) {
+        let dayMeals = 0;
+        let dayStaff = 0;
+        let dayOt = 0;
+        for (const loc of locSubset) {
+          const rec = dailyMap.get(`${loc.code_number}:${d}`);
+          if (!rec) continue;
+          dayMeals += rec.meals;
+          dayStaff += rec.headcount;
+          dayOt += rec.ot;
+        }
+        totalOt += dayOt;
+        if (isWeekday(d)) {
+          if (dayMeals > 0) {
+            wdTotalMeals += dayMeals;
+            wdMealDays++;
+          }
+          if (dayStaff > 0) {
+            wdTotalStaff += dayStaff;
+            wdStaffDays++;
+          }
+        }
       }
+
+      const avgWdMeals = wdMealDays > 0 ? wdTotalMeals / wdMealDays : 0;
+      const avgWdStaff = wdStaffDays > 0 ? wdTotalStaff / wdStaffDays : 0;
       const isPartial = ym === currMonth && elapsedDays < totalDays;
       return {
         month: ym,
         label: `T${Number(ym.slice(5, 7))}${isPartial ? '*' : ''}`,
         shortLabel: `T${Number(ym.slice(5, 7))}${isPartial ? '*' : ''}`,
-        headcount: Math.round(sumStaff),
-        otHours: Math.round(sumOt),
-        efficiency: sumStaff > 0 ? round1(sumMeals / sumStaff) : 0,
+        headcount: Math.round(avgWdStaff),
+        otHours: Math.round(totalOt),
+        efficiency: avgWdStaff > 0 ? round1(avgWdMeals / avgWdStaff) : 0,
         isForecast: isPartial,
       };
     });
