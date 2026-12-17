@@ -13,11 +13,11 @@ function formatBlockLabel(raw) {
   const s = String(raw || '').trim();
   if (!s) return 'Khác';
   const u = s.toUpperCase().replace(/\s+/g, '');
-  if (u === 'FS1' || u === 'ĐH1' || u === 'DH1') return 'FS 1';
-  if (u === 'FS2' || u === 'ĐH2' || u === 'DH2') return 'FS 2';
-  if (u === 'FS3' || u === 'ĐH3' || u === 'DH3') return 'FS 3';
-  if (u === 'FS4' || u === 'ĐH4' || u === 'DH4') return 'FS 4';
-  if (u === 'FS5' || u === 'ĐH5' || u === 'DH5') return 'FS 5';
+  if (u === 'FS1' || u === 'ĐH1' || u === 'DH1' || u === 'GROUP1') return 'FS 1';
+  if (u === 'FS2' || u === 'ĐH2' || u === 'DH2' || u === 'GROUP2') return 'FS 2';
+  if (u === 'FS3' || u === 'ĐH3' || u === 'DH3' || u === 'GROUP3') return 'FS 3';
+  if (u === 'FS4' || u === 'ĐH4' || u === 'DH4' || u === 'GROUP4') return 'FS 4';
+  if (u === 'FS5' || u === 'ĐH5' || u === 'DH5' || u === 'GROUP5') return 'FS 5';
   if (u.includes('HCM')) return 'HCM';
   return s;
 }
@@ -172,19 +172,21 @@ function loadDailyDataMap(codes, startDate, endDate) {
     )
     .all(...codes, startDate, endDate);
 
-  const map = new Map(); // key: `${code}:${date}` -> { meals, headcount, ot }
+  const map = new Map(); // key: `${code}:${date}` -> { meals, headcount, ot, hasHrOt }
   for (const r of mealRows) {
     map.set(`${r.code_number}:${r.date}`, {
       meals: Number(r.actual_meals) || 0,
       headcount: 0,
       ot: 0,
+      hasHrOt: false,
     });
   }
   for (const r of hrRows) {
     const k = `${r.code_number}:${r.date}`;
-    const cur = map.get(k) || { meals: 0, headcount: 0, ot: 0 };
+    const cur = map.get(k) || { meals: 0, headcount: 0, ot: 0, hasHrOt: false };
     cur.headcount = Number(r.headcount) || 0;
     cur.ot = Number(r.ot_hours) || 0;
+    cur.hasHrOt = true;
     map.set(k, cur);
   }
   return map;
@@ -869,14 +871,20 @@ function computeOtForecast({ userLocations, refDate, groupAb = 'ALL', block = 'A
       const dow = getDow(d);
       totalOt += rec.ot;
       if (dow === 6) {
-        satOt += rec.ot;
-        satOtDays++;
+        if (rec.hasHrOt) {
+          satOt += rec.ot;
+          satOtDays++;
+        }
       } else if (dow === 0) {
-        sunOt += rec.ot;
-        sunOtDays++;
+        if (rec.hasHrOt) {
+          sunOt += rec.ot;
+          sunOtDays++;
+        }
       } else {
-        wdOt += rec.ot;
-        wdOtDays++;
+        if (rec.hasHrOt) {
+          wdOt += rec.ot;
+          wdOtDays++;
+        }
         if (rec.meals > 0) {
           wdMeals += rec.meals;
           wdMealDays++;
@@ -893,6 +901,7 @@ function computeOtForecast({ userLocations, refDate, groupAb = 'ALL', block = 'A
     const eff = avgWdStaff > 0 ? round1(avgWdMeals / avgWdStaff) : 0;
 
     return {
+      rawTotalOt: totalOt,
       totalOt: round1(totalOt),
       avgWdOt: wdOtDays > 0 ? wdOt / wdOtDays : 0,
       avgSatOt: satOtDays > 0 ? satOt / satOtDays : null,
@@ -914,19 +923,21 @@ function computeOtForecast({ userLocations, refDate, groupAb = 'ALL', block = 'A
 
     // Exact spec formula:
     // OT dự tính = OT lũy kế + (TB OT ngày thường * số ngày thường còn lại) + (TB OT thứ 7 * số thứ 7 còn lại) + (TB OT CN * số CN còn lại)
-    const forecastOt = Math.round(
-      currS.totalOt + avgWdOt * remWeekdays + avgSatOt * remSaturdays + avgSunOt * remSundays
-    );
-    const prevActualOt = Math.round(prevS.totalOt);
-    const planOt = Math.round(planMap.get(loc.code_number) || 0);
+    const rawForecastOt =
+      currS.rawTotalOt + avgWdOt * remWeekdays + avgSatOt * remSaturdays + avgSunOt * remSundays;
+    const forecastOt = Math.round(rawForecastOt);
+    const rawPrevActualOt = prevS.rawTotalOt;
+    const prevActualOt = Math.round(rawPrevActualOt);
+    const rawPlanOt = planMap.get(loc.code_number) || 0;
+    const planOt = Math.round(rawPlanOt);
 
     const diffVsPlan = forecastOt - planOt;
-    const diffVsPlanPct = pctChange(forecastOt, planOt);
+    const diffVsPlanPct = pctChange(rawForecastOt, rawPlanOt);
     const diffVsPrev = forecastOt - prevActualOt;
-    const diffVsPrevPct = pctChange(forecastOt, prevActualOt);
+    const diffVsPrevPct = pctChange(rawForecastOt, rawPrevActualOt);
 
     const effDiffPct = pctChange(currS.eff, prevS.eff);
-    const status = getOtStatus(forecastOt, planOt);
+    const status = getOtStatus(rawForecastOt, rawPlanOt);
 
     // Monthly sparklines (OT & Headcount)
     const otTrend = [];
@@ -956,8 +967,12 @@ function computeOtForecast({ userLocations, refDate, groupAb = 'ALL', block = 'A
       group_ab: loc.group_ab || '-',
       prevActualOt,
       planOt,
-      ytdOt: Math.round(currS.totalOt),
+      ytdOt: Math.round(currS.rawTotalOt),
       forecastOt,
+      rawPrevActualOt,
+      rawPlanOt,
+      rawYtdOt: currS.rawTotalOt,
+      rawForecastOt,
       diffVsPlan,
       diffVsPlanPct,
       diffVsPrev,
@@ -979,10 +994,10 @@ function computeOtForecast({ userLocations, refDate, groupAb = 'ALL', block = 'A
   sites.sort((a, b) => b.diffVsPlan - a.diffVsPlan);
 
   function aggregateGroup(siteList) {
-    const prevActualOt = siteList.reduce((s, r) => s + r.prevActualOt, 0);
-    const planOt = siteList.reduce((s, r) => s + r.planOt, 0);
-    const ytdOt = siteList.reduce((s, r) => s + r.ytdOt, 0);
-    const forecastOt = siteList.reduce((s, r) => s + r.forecastOt, 0);
+    const prevActualOt = siteList.reduce((s, r) => s + r.rawPrevActualOt, 0);
+    const planOt = siteList.reduce((s, r) => s + r.rawPlanOt, 0);
+    const ytdOt = siteList.reduce((s, r) => s + r.rawYtdOt, 0);
+    const forecastOt = siteList.reduce((s, r) => s + r.rawForecastOt, 0);
 
     const prevMeals = siteList.reduce((s, r) => s + r.prevAvgWdMeals, 0);
     const prevStaff = siteList.reduce((s, r) => s + r.prevAvgWdStaff, 0);

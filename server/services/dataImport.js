@@ -555,7 +555,7 @@ async function syncUnifiedGoogleSheet(sheetUrl, user = SYSTEM_USER, { defaultMon
 
   if (summaryParts.length === 0) {
     const foundNames = wb.worksheets.map((w) => w.name).join(', ') || '(trống)';
-    throw new Error(`Không tìm thấy sheet dữ liệu hợp lệ (Master, Daily, OT_Plan, Kế hoạch, Thực tế hoặc Danh mục Bếp). Các sheet hiện có: ${foundNames}.`);
+    throw new Error(`Không tìm thấy sheet dữ liệu hợp lệ (Daily, OT_Plan, Kế hoạch, Thực tế hoặc Danh mục Bếp). Các sheet hiện có: ${foundNames}.`);
   }
 
   return {
@@ -584,6 +584,28 @@ async function runDataSync(id, user = SYSTEM_USER) {
       );
       setSyncStatus(id, 'success', message);
       return { stats, message };
+    }
+    if (id === 'actual') {
+      // Support the 2-sheet standard (Daily + OT_Plan) for actual meals, staff & OT sync,
+      // falling back to legacy single-sheet actual_meals format if needed.
+      const buf = await fetchGoogleSheetXlsxBuffer(cfg.sheet_url);
+      const wb = new ExcelJS.Workbook();
+      await wb.xlsx.load(buf);
+      const hasTwoSheetStd = wb.worksheets.some((w) => /^(daily|ot_plan|ot plan)$/i.test(String(w.name || '').trim()));
+      if (hasTwoSheetStd) {
+        const { importHrOtWorkbook, formatImportSummary } = require('./hrOtExcel');
+        const stats = await importHrOtWorkbook(wb, user.username || 'gsheet_sync', getTodayISO().slice(0, 7));
+        const message = formatImportSummary(stats);
+        setSyncStatus(id, 'success', message);
+        return { stats, message };
+      }
+      const sheets = extractSheetsFromWorkbook(wb);
+      const table = sheets[0] || { headers: [], rows: [] };
+      const result = importActualRecords(table, user, { recentDays: Number(cfg.recent_days) || 0 });
+      let msg = result.message;
+      if (result.unknownCodes.length) msg += ` Mã bếp không tồn tại: ${result.unknownCodes.slice(0, 10).join(', ')}.`;
+      setSyncStatus(id, 'success', msg);
+      return { ...result, message: msg };
     }
     const table = await fetchGoogleSheetRecords(cfg.sheet_url);
     if (id === 'standards') {

@@ -10,12 +10,14 @@ function normalizeKey(s) {
     .replace(/\s+/g, ' ');
 }
 
-function parseExcelDateToISO(val) {
+function parseExcelDateToISO(val, swapMonthDay = false) {
   if (!val) return null;
   if (val instanceof Date && !Number.isNaN(val.getTime())) {
     const y = val.getFullYear();
-    const m = String(val.getMonth() + 1).padStart(2, '0');
-    const d = String(val.getDate()).padStart(2, '0');
+    const rawM = val.getMonth() + 1;
+    const rawD = val.getDate();
+    const m = String(swapMonthDay && rawD <= 12 ? rawD : rawM).padStart(2, '0');
+    const d = String(swapMonthDay && rawD <= 12 ? rawM : rawD).padStart(2, '0');
     return `${y}-${m}-${d}`;
   }
   const s = String(val).trim();
@@ -72,46 +74,27 @@ async function buildHrOtTemplateWorkbook(refDate) {
   const latestRow = db.prepare('SELECT MAX(date) AS d FROM daily_meals WHERE actual_meals > 0').get();
   const endDate = /^\d{4}-\d{2}-\d{2}$/.test(refDate || '') ? refDate : (latestRow && latestRow.d) || new Date().toISOString().slice(0, 10);
 
-  // Sheet 1: Master (Site, Group, FS, Industry, SM, AM)
-  const wsMaster = wb.addWorksheet('Master');
-  wsMaster.addRow(['Site', 'Group', 'FS', 'Industry', 'SM', 'AM']);
-  wsMaster.getRow(1).font = { bold: true };
-  wsMaster.addRow(['(VD) Bếp mẫu', 'Nhóm A', 'FS 1', 'Sản xuất_Bán dẫn', 'Nguyen Van A', 'Tran Van B']);
-  for (const loc of locs) {
-    wsMaster.addRow([
-      loc.location_name,
-      loc.group_ab || '',
-      loc.operating_block || '',
-      loc.industry || '',
-      loc.sm_name || '',
-      loc.am_name || '',
-    ]);
-  }
-  wsMaster.columns = [
-    { width: 28 }, { width: 12 }, { width: 14 }, { width: 22 }, { width: 18 }, { width: 18 },
-  ];
-
-  // Sheet 2: Daily (Date, Site, Meals, Staff, OT)
+  // Sheet 1: Daily (Date, code_number, location_name, Meals, Staff, OT)
   const wsDaily = wb.addWorksheet('Daily');
-  wsDaily.addRow(['Date', 'Site', 'Meals', 'Staff', 'OT']);
+  wsDaily.addRow(['Date', 'code_number', 'location_name', 'Meals', 'Staff', 'OT']);
   wsDaily.getRow(1).font = { bold: true };
-  wsDaily.addRow([`(VD) ${endDate}`, '(VD) Bếp mẫu', 1200, 18, 12.5]);
+  wsDaily.addRow([`(VD) ${endDate}`, 'A0000000', '(VD) Bếp mẫu', 1200, 18, 12.5]);
   for (const loc of locs.slice(0, 20)) {
-    wsDaily.addRow([endDate, loc.location_name, '', '', '']);
+    wsDaily.addRow([endDate, loc.code_number, loc.location_name, '', '', '']);
   }
   wsDaily.columns = [
-    { width: 16 }, { width: 28 }, { width: 12 }, { width: 12 }, { width: 12 },
+    { width: 16 }, { width: 16 }, { width: 28 }, { width: 12 }, { width: 12 }, { width: 12 },
   ];
 
-  // Sheet 3: OT_Plan (Site, Plan_OT)
+  // Sheet 2: OT_Plan (Date, Code, Site, Plan_OT)
   const wsPlan = wb.addWorksheet('OT_Plan');
-  wsPlan.addRow(['Site', 'Plan_OT']);
+  wsPlan.addRow(['Date', 'Code', 'Site', 'Plan_OT']);
   wsPlan.getRow(1).font = { bold: true };
-  wsPlan.addRow(['(VD) Bếp mẫu', 350]);
+  wsPlan.addRow([`(VD) ${endDate}`, 'A0000000', '(VD) Bếp mẫu', 38.5]);
   for (const loc of locs) {
-    wsPlan.addRow([loc.location_name, '']);
+    wsPlan.addRow([endDate, loc.code_number, loc.location_name, '']);
   }
-  wsPlan.columns = [{ width: 30 }, { width: 14 }];
+  wsPlan.columns = [{ width: 16 }, { width: 16 }, { width: 28 }, { width: 14 }];
 
   return wb.xlsx.writeBuffer();
 }
@@ -252,30 +235,63 @@ async function importHrOtWorkbook(bufferOrWb, username, defaultMonth) {
   function classifySheet(sheetName, headers) {
     const n = normalizeKey(sheetName);
     if (/HUONGDAN|HUONG_DAN|HUONG DAN|GUIDE/.test(n)) return null;
-    if (n === 'MASTER' || n.includes('MASTER')) return 'master';
+    if (n === 'MASTER' || n.includes('MASTER')) return null; // Master is managed via Cơ cấu tổ chức
     if (n === 'DAILY' || n.includes('DAILY')) return 'daily';
     if (n === 'OT_PLAN' || n.includes('OT_PLAN') || n.includes('OT PLAN')) return 'plan';
     if (n.includes('NHANSU') || n.includes('NHAN SU') || n.includes('NHÂN SỰ') || n.includes('HEADCOUNT') || n.includes('STAFF')) return 'staff';
     if (n === 'OT' || n.includes('OVERTIME') || /\bOT\b/.test(n)) return 'ot';
     const hJoin = headers.map((h) => normalizeKey(h)).join('|');
     if (hJoin.includes('MEALS') && hJoin.includes('STAFF')) return 'daily';
-    if (hJoin.includes('GROUP') && hJoin.includes('INDUSTRY')) return 'master';
-    if (hJoin.includes('PLAN_OT') && !hJoin.includes('DATE') && !hJoin.includes('NGAY')) return 'plan';
+    if (hJoin.includes('PLAN_OT')) return 'plan';
     return null;
+  }
+
+  function detectSwapMonthDay(ws, dateCol, headerRowIdx) {
+    if (dateCol <= 0) return false;
+    let hasDmyGt12 = false;
+    let hasDateObjGt12 = false;
+    const maxCheck = Math.min(ws.rowCount, headerRowIdx + 3000);
+    for (let r = headerRowIdx + 1; r <= maxCheck; r++) {
+      const v = cellVal(ws.getRow(r).getCell(dateCol));
+      if (!v) continue;
+      if (v instanceof Date && !Number.isNaN(v.getTime())) {
+        if (v.getDate() > 12) {
+          hasDateObjGt12 = true;
+          break;
+        }
+      } else {
+        const dmY = String(v).trim().match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})$/);
+        if (dmY && Number(dmY[1]) > 12) {
+          hasDmyGt12 = true;
+        }
+      }
+    }
+    return hasDmyGt12 && !hasDateObjGt12;
   }
 
   db.exec('BEGIN');
   try {
     for (const ws of wb.worksheets) {
       if (ws.rowCount < 2) continue;
-      const headerRow = ws.getRow(1);
-      const headerCap = Math.min(headerRow.cellCount || 0, 500);
-      const headers = [];
-      for (let c = 1; c <= headerCap; c++) {
-        headers.push(cellVal(headerRow.getCell(c)));
-      }
-      while (headers.length > 0 && (headers[headers.length - 1] === null || headers[headers.length - 1] === undefined || headers[headers.length - 1] === '')) {
-        headers.pop();
+      let headerRowIdx = 1;
+      let headers = [];
+      const scanMax = Math.min(ws.rowCount, 10);
+      for (let r = 1; r <= scanMax; r++) {
+        const candidateRow = ws.getRow(r);
+        const cap = Math.min(candidateRow.cellCount || 0, 500);
+        const cand = [];
+        for (let c = 1; c <= cap; c++) {
+          cand.push(cellVal(candidateRow.getCell(c)));
+        }
+        while (cand.length > 0 && (cand[cand.length - 1] === null || cand[cand.length - 1] === undefined || cand[cand.length - 1] === '')) {
+          cand.pop();
+        }
+        const nonEmpty = cand.filter((x) => x !== null && x !== undefined && String(x).trim() !== '').length;
+        if (nonEmpty >= 2) {
+          headerRowIdx = r;
+          headers = cand;
+          break;
+        }
       }
       if (headers.length === 0) continue;
       const kind = classifySheet(ws.name, headers);
@@ -305,7 +321,7 @@ async function importHrOtWorkbook(bufferOrWb, username, defaultMonth) {
           dateColumns.push({ colIdx, date: parsedDate });
         } else if (hn === 'CODE' || hn === 'CODE_NUMBER' || hn === 'MA BEP' || hn === 'MÃ BẾP') {
           codeCol = colIdx;
-        } else if (hn === 'SITE' || hn === 'LOCATION' || hn === 'DIA DIEM' || hn === 'ĐỊA ĐIỂM' || hn === 'TEN BEP' || hn === 'TÊN BẾP') {
+        } else if (hn === 'SITE' || hn === 'LOCATION' || hn === 'LOCATION_NAME' || hn === 'DIA DIEM' || hn === 'ĐỊA ĐIỂM' || hn === 'TEN BEP' || hn === 'TÊN BẾP') {
           siteCol = colIdx;
         } else if (hn === 'DATE' || hn === 'NGAY' || hn === 'NGÀY') {
           dateCol = colIdx;
@@ -336,8 +352,11 @@ async function importHrOtWorkbook(bufferOrWb, username, defaultMonth) {
         siteCol = 1;
       }
 
+      const swapMonthDay = detectSwapMonthDay(ws, dateCol, headerRowIdx);
+      const planTotals = kind === 'plan' ? new Map() : null;
+
       ws.eachRow({ includeEmpty: false }, (row, r) => {
-        if (r === 1) return;
+        if (r <= headerRowIdx) return;
         const rowVals = [];
         for (let c = 1; c <= headers.length; c++) rowVals.push(cellVal(row.getCell(c)));
         if (isExampleRow(rowVals)) return; // Skip (VD) example rows
@@ -374,7 +393,7 @@ async function importHrOtWorkbook(bufferOrWb, username, defaultMonth) {
         }
 
         if (kind === 'daily') {
-          const dIso = dateCol > 0 ? parseExcelDateToISO(cellVal(row.getCell(dateCol))) : null;
+          const dIso = dateCol > 0 ? parseExcelDateToISO(cellVal(row.getCell(dateCol)), swapMonthDay) : null;
           if (!dIso) return;
           const mRaw = mealsCol > 0 ? cellVal(row.getCell(mealsCol)) : null;
           const sRaw = staffCol > 0 ? cellVal(row.getCell(staffCol)) : null;
@@ -406,9 +425,17 @@ async function importHrOtWorkbook(bufferOrWb, username, defaultMonth) {
           if (rawNum === null || rawNum === undefined || rawNum === '') return;
           const num = Number(String(rawNum).replace(/,/g, ''));
           if (!Number.isFinite(num)) return;
-          const mVal = monthCol > 0 ? parseMonthStr(cellVal(row.getCell(monthCol)), defaultMonth) : defaultMonth;
-          upsertPlan.run(code, mVal, Math.max(0, num), username);
-          stats.planRows++;
+          let mVal = defaultMonth;
+          if (monthCol > 0) {
+            mVal = parseMonthStr(cellVal(row.getCell(monthCol)), defaultMonth);
+          } else if (dateCol > 0) {
+            const dIso = parseExcelDateToISO(cellVal(row.getCell(dateCol)), swapMonthDay);
+            if (dIso) mVal = dIso.slice(0, 7);
+          }
+          const key = `${code}::${mVal}`;
+          const prev = planTotals.get(key) || { code, month: mVal, total: 0 };
+          prev.total += Math.max(0, num);
+          planTotals.set(key, prev);
         } else if (dateColumns.length > 0) {
           for (const dc of dateColumns) {
             const rawNum = cellVal(row.getCell(dc.colIdx));
@@ -424,7 +451,7 @@ async function importHrOtWorkbook(bufferOrWb, username, defaultMonth) {
             }
           }
         } else if (dateCol > 0 && valueCol > 0) {
-          const dIso = parseExcelDateToISO(cellVal(row.getCell(dateCol)));
+          const dIso = parseExcelDateToISO(cellVal(row.getCell(dateCol)), swapMonthDay);
           const rawNum = cellVal(row.getCell(valueCol));
           if (!dIso || rawNum === null || rawNum === undefined || rawNum === '') return;
           const num = Number(String(rawNum).replace(/,/g, ''));
@@ -438,7 +465,26 @@ async function importHrOtWorkbook(bufferOrWb, username, defaultMonth) {
           }
         }
       });
+
+      if (planTotals && planTotals.size > 0) {
+        for (const item of planTotals.values()) {
+          upsertPlan.run(item.code, item.month, Math.round(item.total * 100) / 100, username);
+          stats.planRows++;
+        }
+      }
     }
+
+    // Purge demo/seed data once real data has been imported so demo never mixes with real records
+    if (stats.mealRows > 0) {
+      db.prepare("DELETE FROM daily_meals WHERE updated_by = 'system_seed'").run();
+    }
+    if (stats.staffRows > 0 || stats.otRows > 0) {
+      db.prepare("DELETE FROM daily_hr_ot WHERE is_demo = 1 OR updated_by = 'system_seed'").run();
+    }
+    if (stats.planRows > 0) {
+      db.prepare("DELETE FROM monthly_ot_plans WHERE is_demo = 1 OR updated_by = 'system_seed'").run();
+    }
+
     db.exec('COMMIT');
   } catch (err) {
     db.exec('ROLLBACK');
@@ -717,7 +763,7 @@ function formatImportSummary(stats) {
 function getHrOtSyncConfig() {
   db.prepare(`
     INSERT OR IGNORE INTO data_sync_configs (id, name, sheet_url, auto_sync_enabled, sync_interval_minutes)
-    VALUES ('hr_ot', 'Mealcount HR/OT/Master (Google Sheet)', '', 0, 60)
+    VALUES ('hr_ot', 'Mealcount Suất ăn, Nhân sự & OT (2 sheets: Daily, OT_Plan)', '', 0, 60)
   `).run();
   return db.prepare('SELECT * FROM data_sync_configs WHERE id = ?').get('hr_ot');
 }
