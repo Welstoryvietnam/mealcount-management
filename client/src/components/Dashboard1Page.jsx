@@ -1068,10 +1068,6 @@ export default function Dashboard1Page() {
                   </tbody>
                 </table>
               </div>
-
-              <p className="mt-2 text-[11px] text-[#7a85a3] leading-relaxed">
-                {t('mcFormulaFootnote')}
-              </p>
             </div>
           </div>
         </div>

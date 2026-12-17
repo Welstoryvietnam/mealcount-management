@@ -623,11 +623,6 @@ export default function DashboardPage() {
             </tbody>
           </table>
         </div>
-
-        {/* Formula & Status Footnote */}
-        <div className="px-4 py-3 bg-slate-50 border-t border-slate-200 text-[11px] text-slate-600 leading-relaxed">
-          {t('mcFormulaFootnote')}
-        </div>
       </section>
     </div>
   );
