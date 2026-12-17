@@ -340,16 +340,18 @@ export default function HrOtFilterBar({
         {/* 10. Language Switcher (VN | KR) moved from Sidebar up to Row 1 */}
         <HeaderLangSwitch langs={['vi', 'ko']} />
 
-        {/* 11. Download 6-sheet Excel report (All users) */}
-        <button
-          type="button"
-          onClick={handleDownloadReport}
-          disabled={exporting}
-          className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-semibold rounded-[4px] border border-emerald-600 text-emerald-700 bg-white hover:bg-emerald-600 hover:text-white transition cursor-pointer shrink-0 whitespace-nowrap disabled:opacity-50"
-        >
-          <Download className="w-3 h-3" />
-          <span>{t('mcDownloadReport')}</span>
-        </button>
+        {/* 11. Admin-only Download 6-sheet Excel report */}
+        {isAdmin && (
+          <button
+            type="button"
+            onClick={handleDownloadReport}
+            disabled={exporting}
+            className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-semibold rounded-[4px] border border-emerald-600 text-emerald-700 bg-white hover:bg-emerald-600 hover:text-white transition cursor-pointer shrink-0 whitespace-nowrap disabled:opacity-50"
+          >
+            <Download className="w-3 h-3" />
+            <span>{t('mcDownloadReport')}</span>
+          </button>
+        )}
 
         {/* 12. Admin-only Nạp dữ liệu (Google Sheet / Excel) button */}
         {isAdmin && (

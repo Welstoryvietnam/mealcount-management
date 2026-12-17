@@ -51,8 +51,14 @@ export default function LoginPage() {
       <div className="w-full max-w-md bg-white rounded-2xl shadow-2xl overflow-hidden">
         <div className="bg-blue-700 px-6 py-5 text-white">
           <div className="flex items-center justify-between gap-2 mb-3">
-            <span className="text-[11px] font-semibold text-blue-100 uppercase tracking-wider">Welstory Vietnam</span>
-            <LanguageSwitcher />
+            <div className="bg-white px-2.5 py-1.5 rounded-lg shadow-xs inline-flex items-center">
+              <img
+                src="/welstory-logo.png"
+                alt="Welstory Vietnam"
+                className="h-5 w-auto object-contain"
+              />
+            </div>
+            <LanguageSwitcher langs={['vi', 'ko']} />
           </div>
           <div className="flex items-center gap-3">
             <div className="p-2.5 bg-white/15 rounded-xl">

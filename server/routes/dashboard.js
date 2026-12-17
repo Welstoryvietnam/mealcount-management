@@ -1123,8 +1123,8 @@ router.post('/hr-ot-google-sync', requireRole('admin'), async (req, res) => {
   }
 });
 
-// Download 6-sheet Mealcount Excel report (All authenticated users, respects active filters & lang)
-router.get('/mealcount-report', async (req, res) => {
+// Download 6-sheet Mealcount Excel report (Admin only, respects active filters & lang)
+router.get('/mealcount-report', requireRole('admin'), async (req, res) => {
   try {
     const userLocations = getScopedLocations(req.user, 'ALL');
     const period = ['day', 'week', 'month'].includes(req.query.period) ? req.query.period : 'day';

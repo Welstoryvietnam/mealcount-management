@@ -968,8 +968,9 @@ const LANG_OPTIONS = [
   { code: 'ko', label: 'KR', title: '한국어', Flag: FlagKR },
 ];
 
-export function LanguageSwitcher({ compact = false, dark = false }) {
+export function LanguageSwitcher({ compact = false, dark = false, langs = ['vi', 'en', 'ko'] }) {
   const { lang, setLang } = useI18n();
+  const options = LANG_OPTIONS.filter((o) => langs.includes(o.code));
 
   return (
     <div
@@ -979,7 +980,7 @@ export function LanguageSwitcher({ compact = false, dark = false }) {
       role="group"
       aria-label="Language switcher"
     >
-      {LANG_OPTIONS.map(({ code, label, title, Flag }) => {
+      {options.map(({ code, label, title, Flag }) => {
         const active = lang === code;
         return (
           <button
