@@ -514,10 +514,10 @@ export default function Dashboard1Page() {
               </div>
             </div>
 
-            {/* Section 5: Industry groups (2-col grid, scrollable if many industries) */}
+            {/* Section 5: Industry groups (1-col stack, scrollable if many industries) */}
             <div className="flex flex-col">
               <SectionHeading>{t('mcS5Title')}</SectionHeading>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-[540px] overflow-y-auto pr-0.5">
+              <div className="grid grid-cols-1 gap-2 max-h-[540px] overflow-y-auto pr-0.5">
                 {(s1Data?.industryTrends || []).map((it) => {
                   const warnCnt = it.warnCount ?? (s1Data?.sites || []).filter(
                     (s) => s.industry === it.industry && s.alertLevel !== 'stable'
