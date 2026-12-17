@@ -53,8 +53,6 @@ export default function HrOtFilterBar({
 
   // Google Sheet sync state
   const [sheetUrl, setSheetUrl] = useState('');
-  const [autoSyncEnabled, setAutoSyncEnabled] = useState(false);
-  const [syncInterval, setSyncInterval] = useState(60);
   const [lastSyncInfo, setLastSyncInfo] = useState(null);
 
   async function openDataModal() {
@@ -66,8 +64,6 @@ export default function HrOtFilterBar({
       const res = await apiFetch('/api/dashboard/hr-ot-google-sync');
       if (res?.config) {
         setSheetUrl(res.config.sheet_url || '');
-        setAutoSyncEnabled(Boolean(res.config.auto_sync_enabled));
-        setSyncInterval(Number(res.config.sync_interval_minutes) || 60);
         setLastSyncInfo({
           at: res.config.last_sync_at,
           status: res.config.last_sync_status,
@@ -87,8 +83,7 @@ export default function HrOtFilterBar({
         body: JSON.stringify({
           sheet_url: sheetUrl,
           month: planMonth,
-          auto_sync_enabled: autoSyncEnabled,
-          sync_interval_minutes: syncInterval,
+          auto_sync_enabled: false,
           saveOnly,
         }),
       });
@@ -450,40 +445,16 @@ export default function HrOtFilterBar({
                   />
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">
-                      {t('mcUploadMonth')}
-                    </label>
-                    <input
-                      type="month"
-                      value={planMonth}
-                      onChange={(e) => setPlanMonth(e.target.value)}
-                      className="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#3b5bdb]"
-                    />
-                  </div>
-                  <div className="flex items-center justify-between gap-2 p-2 rounded-lg bg-slate-50 border border-slate-200">
-                    <label className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-700 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={autoSyncEnabled}
-                        onChange={(e) => setAutoSyncEnabled(e.target.checked)}
-                        className="rounded border-slate-300 text-[#3b5bdb]"
-                      />
-                      <span>{t('mcGoogleAutoSync')}</span>
-                    </label>
-                    <div className="inline-flex items-center gap-1 text-xs text-slate-600">
-                      <input
-                        type="number"
-                        min="5"
-                        max="1440"
-                        value={syncInterval}
-                        onChange={(e) => setSyncInterval(Number(e.target.value) || 60)}
-                        className="w-12 px-1.5 py-0.5 text-xs border border-slate-300 rounded bg-white text-right"
-                      />
-                      <span>{t('mcGoogleInterval')}</span>
-                    </div>
-                  </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    {t('mcUploadMonth')}
+                  </label>
+                  <input
+                    type="month"
+                    value={planMonth}
+                    onChange={(e) => setPlanMonth(e.target.value)}
+                    className="w-full sm:w-48 px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#3b5bdb]"
+                  />
                 </div>
 
                 {lastSyncInfo?.at && (
